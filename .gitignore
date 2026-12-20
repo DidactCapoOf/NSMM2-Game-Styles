@@ -1,0 +1,13 @@
+# Never commit files generated from the games (Nintendo material)
+*.zs
+*.pack
+*.szs
+*.arc
+*.nds
+*.bntx
+*.bfres
+generated/
+output/
+*.dll
+*.so
+__pycache__/

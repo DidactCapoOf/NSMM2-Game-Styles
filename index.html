@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mario Maker 2 NSMB Styles</title>
+<meta name="description" content="NSMB Wii and NSMB DS game styles for Super Mario Maker 2 on SMM2Recomp: progress, screenshots, features and install guide. Fan-made mod, built from your own game copies.">
+<meta name="keywords" content="Super Mario Maker 2, SMM2, SMM2Recomp, mod, New Super Mario Bros. Wii, NSMBW, New Super Mario Bros. DS, NSMB DS, game style, Extra Game Styles">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NSMB Wii and NSMB DS styles for Super Mario Maker 2">
+<meta property="og:description" content="A Super Mario Maker 2 mod adding NSMB Wii and NSMB DS under Extra Game Styles. Progress, screenshots and install guide.">
+<meta property="og:image" content="img/juego_terreno.webp">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="robots" content="index,follow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1a2b);--ink:light-dark(#14213d,#eef4ff);--sky:#3fa9f5;--deep:light-dark(#0b5cab,#0a3a6e);--red:#e4002b;--gold:#ffc400;--soft:light-dark(#eaf5ff,#13253d);--line:light-dark(#cfe3f7,#24405f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fredoka,Nunito,sans-serif;line-height:1.05;margin:0 0 .4em}
+img{max-width:100%;display:block}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.hero{background:linear-gradient(180deg,#3fa9f5,#7fd0ff);color:#0a2540;padding-bottom:0}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,48px);align-items:end}
+.hero h1{font-size:clamp(34px,5vw,52px)}
+.hero p{max-width:34em;font-size:17px}
+.big{font-family:Fredoka,sans-serif;font-size:clamp(64px,10vw,112px);line-height:1;color:#fff;text-shadow:0 3px 0 #0b5cab}
+.meter{height:22px;border-radius:11px;background:rgba(255,255,255,.55);overflow:hidden;margin:10px 0 6px;border:2px solid #0b5cab}
+.meter i{display:block;height:100%;background:repeating-linear-gradient(135deg,#e4002b 0 14px,#ff3b5c 14px 28px)}
+.shot{border:6px solid #fff;border-bottom:0;border-radius:18px 18px 0 0;box-shadow:0 -6px 30px rgba(11,92,171,.35);overflow:hidden;background:#fff}
+.hero small{display:block;margin-bottom:18px;color:#0b3b6b}
+@media(max-width:760px){.hero .wrap{grid-template-columns:1fr}}
+</style>
+<header class="band hero">
+  <div class="wrap">
+    <div>
+      <h1>NSMB Wii and NSMB DS styles for Super Mario Maker 2</h1>
+      <p>A mod for Super Mario Maker 2 running on SMM2Recomp that adds two new styles under <b>Extra Game Styles</b>, next to 3D World: New Super Mario Bros. Wii and New Super Mario Bros. DS, each with its own graphics and, over time, its own power-ups and mechanics.</p>
+      <div class="big" id="pct">15%</div>
+      <div class="meter" aria-hidden="true"><i id="bar" style="width:15%"></i></div>
+      <small>Estimated overall progress, weighted by how much each part matters. Updated December 20, 2026.</small>
+    </div>
+    <div class="shot"><img src="img/juego_terreno.webp" alt="Mario Maker 2 editor with NSMB Wii ground in a course" width="1400" height="895"></div>
+  </div>
+</header>
+
+<style>
+.parts{display:grid;gap:10px;margin-top:18px}
+.row{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) 3.2em;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.row b{font-weight:700}
+.row span.note{display:block;font-size:14px;opacity:.8}
+.track{height:14px;border-radius:7px;background:var(--soft);overflow:hidden}
+.track i{display:block;height:100%;background:var(--sky)}
+.track i.done{background:#1fa64a}
+.row .n{font-family:Fredoka,sans-serif;font-size:20px;text-align:right}
+@media(max-width:620px){.row{grid-template-columns:1fr 3em}.row .track{grid-column:1/-1;order:3}}
+</style>
+<section class="band">
+  <div class="wrap">
+    <h2 style="font-size:clamp(28px,3.6vw,40px)">Where it stands, part by part</h2>
+    <p style="max-width:44em">The ground and the technical base are well ahead. What it most needs to feel like NSMB Wii is everything that moves: enemies, items, Mario and the backgrounds.</p>
+    <div class="parts" id="parts"></div>
+  </div>
+</section>
+
+<style>
+.gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:16px}
+figure{margin:0;background:var(--soft);border-radius:14px;overflow:hidden}
+figure img{width:100%;height:auto}
+figcaption{padding:10px 14px;font-size:15px}
+.gal .wide{grid-column:1/-1}
+@media(max-width:620px){.gal{grid-template-columns:1fr}}
+</style>
+<section class="band" style="background:var(--soft)">
+  <div class="wrap">
+    <h2 style="font-size:clamp(28px,3.6vw,40px)">Screenshots</h2>
+    <div class="gal">
+      <figure><img src="img/juego_wii.webp" alt="Pillars and platforms with NSMB Wii ground in game" loading="lazy" width="457" height="417"><figcaption>Pillars and platforms in game with the Wii ground.</figcaption></figure>
+      <figure><img src="img/cesped.webp" alt="Close-up of a platform edge with Wii grass" loading="lazy" width="504" height="214"><figcaption>Platform edge, showing an open bug: the grass gets covered by another texture.</figcaption></figure>
+      <figure class="wide"><img src="img/goomba.webp" alt="Animation frames of the NSMB Wii Goomba, squashed and walking" loading="lazy" width="960" height="212"><figcaption>The NSMB Wii Goomba, rendered by the mod from the original 3D model and animations. Already working in game.</figcaption></figure>
+      <figure class="wide"><img src="img/temas.webp" alt="The ten NSMBU themes next to their NSMB Wii conversion" loading="lazy" width="1400" height="1135"><figcaption>All 10 themes: NSMBU on the left, the automatic conversion built from each Wii tileset on the right.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<style>
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,3vw,36px);margin-top:12px}
+.cols h3{font-size:22px;color:var(--deep)}
+.cols ul{padding-left:1.1em;margin:0}
+.cols li{margin:.25em 0}
+@media(max-width:820px){.cols{grid-template-columns:1fr}}
+</style>
+<section class="band">
+  <div class="wrap">
+    <h2 style="font-size:clamp(28px,3.6vw,40px)">What the mod does</h2>
+    <div class="cols">
+      <div>
+        <h3>Working now</h3>
+        <ul>
+          <li>NSMB Wii and NSMB DS buttons under Extra Game Styles, with their names and logos.</li>
+          <li>Wii ground in all 10 themes, day and night, only in Wii courses. NSMBU stays untouched.</li>
+          <li>Wii ? Block, brick, hard block, coins and green pipes.</li>
+          <li>NSMB Wii Goomba with its animations.</li>
+          <li>Penguin Suit prototype: belly slide using the original game's values.</li>
+          <li>Code mod loader with hot reload, no game rebuild needed.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>In progress</h3>
+        <ul>
+          <li>The rest of the Wii enemies and items, with the same renderer.</li>
+          <li>Fixing the covered grass and the airship and ghost house pieces.</li>
+          <li>Saving the Wii style inside the course and switching the editor logo.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Next</h3>
+        <ul>
+          <li>Wii backgrounds and music.</li>
+          <li>A parts palette of its own for each style.</li>
+          <li>Full NSMB DS in HD, with the Mini Mushroom and mini-scale terrain.</li>
+          <li>Hidden areas like in NSMB Wii, Ice Flower, full Penguin Suit.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.dl{background:var(--deep);color:#fff}
+.dl .wrap{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:clamp(20px,4vw,48px)}
+.dl a{color:#ffe27a}
+.dl ol{padding-left:1.2em;margin:0}
+.dl li{margin:.35em 0}
+.tag{display:inline-block;background:var(--gold);color:#3a2a00;border-radius:999px;padding:4px 12px;font-weight:700;font-size:14px;margin-bottom:10px}
+@media(max-width:820px){.dl .wrap{grid-template-columns:1fr}}
+</style>
+<section class="band dl">
+  <div class="wrap">
+    <div>
+      <h2 style="font-size:clamp(28px,3.6vw,40px)">Download</h2>
+      <span class="tag">Repository not public yet</span>
+      <p>There is no public repository yet. When it goes up, it will hold only the mod's code and the conversion tools, not any graphics or files from Nintendo's games. Each player generates the graphics from their own copies of NSMB Wii and NSMB DS.</p>
+      <p>The link will be added here once the repository is ready.</p>
+    </div>
+    <div>
+      <h3 style="font-size:22px">How installing will work</h3>
+      <ol>
+        <li>Have SMM2Recomp working with your own Super Mario Maker 2 (v3.0.3).</li>
+        <li>Copy the mod into the recomp folder and rebuild once.</li>
+        <li>Run the converter on your own copies of NSMB Wii and NSMB DS.</li>
+        <li>Start the game, open Game Style and pick NSMB Wii or NSMB DS under Extra Game Styles.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<footer class="band" style="font-size:14px;opacity:.8">
+  <div class="wrap">Fan-made mod, not affiliated with Nintendo. Super Mario Maker 2, New Super Mario Bros. Wii and New Super Mario Bros. DS are trademarks of Nintendo.</div>
+</footer>
+
+<script>
+{
+const parts=[
+  ['Technical base','Mod loader, hooks, one-time rebuild',75],
+  ['Style buttons','In Extra Game Styles with logos; style not saved in courses yet',55],
+  ['NSMB Wii ground','10 themes, day and night; details left',65],
+  ['Wii blocks and pipes','Colored pipes and in-game animation left',40],
+  ['Wii enemies and items','Renderer ready; Goomba done',8],
+  ['Wii backgrounds','Format located',2],
+  ['Music and sounds','Not started',0],
+  ['Mario and power-ups','Penguin belly slide',10],
+  ['Own parts palette','Not started',3],
+  ['NSMB DS','Graphics extracted, test upscales',4],
+  ['New mechanics','Hidden areas, Mini Mushroom, Ice Flower',2]
+];
+const weights=[8,6,12,6,18,8,8,10,6,12,6];
+document.getElementById('parts').innerHTML=parts.map(p=>`<div class="row"><div><b>${p[0]}</b><span class="note">${p[1]}</span></div><div class="track"><i class="${p[2]>=100?'done':''}" style="width:${p[2]}%"></i></div><div class="n">${p[2]}%</div></div>`).join('');
+const tot=Math.round(parts.reduce((s,p,i)=>s+p[2]*weights[i],0)/weights.reduce((a,b)=>a+b,0));
+document.getElementById('pct').textContent=tot+'%';
+document.getElementById('bar').style.width=tot+'%';
+}
+</script>
+</body>
+</html>

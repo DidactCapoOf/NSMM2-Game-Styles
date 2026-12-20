@@ -1,0 +1,236 @@
+// Penguin Suit prototype (NSMB Wii-style mechanics) for SMM2 v3.0.3 under SMM2Recomp.
+//
+// A code mod for the mod host (gamelib-src/modhost.c): build it into penguin.dll and put that in <data>\mods-code\.
+// The host calls mod_player_frame once per player update (main+0x158a5c4), before the game's own update runs, and
+// reloads this DLL when the file changes, so no recompile of the game is needed. smm2mods.ini is read again when
+// it changes too.
+//
+// What it does (only when penguin=1 in smm2mods.ini, only in New Super Mario Bros. U style courses):
+//   - A Fire Mario counts as Penguin Mario (form 2 stays form 2 for the game: damage, fireballs and the item rules
+//     are SMM2's; the look stays Fire Mario until there are models of our own).
+//   - Belly slide: crouching while running keeps the speed instead of braking (cState_Crouch / CrouchWalk), at least
+//     SLIDE_SPEED px/frame in the facing direction, until the player stands up, jumps, hits a wall or leaves the
+//     ground. A crouch jump out of a slide keeps the momentum (the game's own jump does that).
+//   - Fast swimming: in the swim states the horizontal speed builds up to SWIM_MAX instead of SMM2's water cap.
+//
+// Everything here is our own code; it reads and writes only the player's fields listed below.
+// Fields of the player actor (v3.0.3), from the recomp's notes and the binary:
+//   +0x23c vx (float, px/frame)       [inf: the speed vector before vy at +0x240 - CHECK with penguin_debug=1]
+//   +0x240 vy (float)                 [obs: recomp lanky.c]
+//   +0x3f0 state machine, +0x3f8 the current state's index ([machine+8], main+0x8b9320 changeState)
+//   +0x4a8 form (0 Normal, 1 Super, 2 Fire, 3 Propeller, ... the game's "Invalid, Normal, Super, Fire..." enum)
+//   +0x2308 bit 0: on the ground      [obs: recomp lanky.c]
+//   the course style: *(*(*(main+0x2c57d58) + 0x30) + 0x1c) (0 SMB1, 1 SMB3, 2 SMW, 3 NSMBU, 4 3D World)
+//           [obs: recomp costume.c / smm1_extras.c]. (Not the player's +0x2f90 holder: penguin_debug 2026-12-19 read
+//           garbage there.)
+//   +0x23c vx [obs 2026-12-19 penguin_debug: 1.48 walking, 3.0 running, the sign follows the direction]
+#include <math.h>
+#include <stdint.h>
+#include <sys/stat.h>
+
+#define LD32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define LD64(a) (*(volatile uint64_t *)(uintptr_t)(a))
+#define ST32(a, v) (*(volatile uint32_t *)(uintptr_t)(a) = (uint32_t)(v))
+#ifdef _WIN32
+#define PG_EXPORT __declspec(dllexport)
+#else
+#define PG_EXPORT __attribute__((visibility("default")))
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PG_VX 0x23c
+#define PG_VY 0x240
+#define PG_SPEED 0x274  // the horizontal speed the game derives vx from each frame [obs 2026-12-19 speed finder: =vx in 1196 of 1200 moving frames]
+#define PG_STATE 0x3f8
+#define PG_FORM 0x4a8
+#define PG_GROUND 0x2308
+#ifndef PG_STYLE_PTR
+#define PG_STYLE_PTR 0x7002c57d58ull  // main (0x7000000000) + 0x2c57d58
+#endif
+
+#define PG_STYLE_NSMBU 3
+#define PG_FORM_FIRE 2
+
+// player states (index in the player's state machine, main+0x15e1358 registers them in this order)
+enum {
+    ST_WALK = 1, ST_FALL = 2, ST_JUMP = 3, ST_CROUCH = 5, ST_CROUCH_END = 6, ST_CROUCH_JUMP = 7,
+    ST_CROUCH_SWIM = 9, ST_CROUCH_WALK = 11, ST_CROUCH_SWIM_WALK = 12, ST_SLIP = 21, ST_SWIM = 43,
+    ST_CROUCH_SWIM_JUMP = 44, ST_FIRE_SWIM = 46,
+};
+
+// Belly slide as in NSMB Wii (behaviour taken from the NSMBW decompilation, our own code):
+//   - it starts from a crouch at |speed| >= 1.0;
+//   - it pushes forward: target = |speed| + f, f = |speed| / HIGH_SPEED + 0.2 kept within 0.5..1.0, at most 4.0;
+//   - the speed goes toward the target by 0.1 a frame, and on flat ground it does not brake.
+#define SLIDE_START 1.0f
+#define SLIDE_MAX 4.0f
+#define SLIDE_ACCEL 0.1f
+#define HIGH_SPEED 3.0f    // SMM2 NSMBU-style running speed [obs 2026-12-19: 3.0]
+#define SLIDE_SPEED 2.4f   // (the harness' floor: any slide keeps at least this)
+#define SWIM_MAX 2.2f      // fast swimming: horizontal cap
+#define SWIM_GAIN 1.06f    // ... reached by this factor per frame while moving
+
+typedef struct {
+    uint64_t player;
+    int sliding;           // 0 no, else the direction (+1 / -1)
+    float target;          // the slide's speed (|px/frame|)
+    uint32_t last_state, last_form, last_style;
+    float last_vx;
+} PgPlayer;
+
+static PgPlayer pg_p[4];
+static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1;
+static long long pg_ini_mtime = -1;
+static unsigned pg_ticks;
+static FILE *pg_log;
+
+static const char *pg_ini(void) { return getenv("RECOMP_MOD_INI") ? getenv("RECOMP_MOD_INI") : "smm2mods.ini"; }
+static long long pg_mtime(void) { struct stat s; return stat(pg_ini(), &s) ? -1 : (long long)s.st_mtime; }
+
+static void pg_load(void) {
+    pg_loaded = 1;
+    pg_ini_mtime = pg_mtime();
+    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1;
+    const char *ini = pg_ini();
+    FILE *f = fopen(ini, "r");
+    if (f) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            if (!strncmp(line, "penguin=", 8)) pg_on = atoi(line + 8) != 0;
+            else if (!strncmp(line, "penguin_debug=", 14)) pg_debug = atoi(line + 14) != 0;
+            else if (!strncmp(line, "penguin_slide=", 14)) pg_slide = atoi(line + 14) != 0;
+            else if (!strncmp(line, "penguin_swim=", 13)) pg_swim = atoi(line + 13) != 0;
+        }
+        fclose(f);
+    }
+    if (getenv("RECOMP_MOD_PENGUIN")) pg_on = atoi(getenv("RECOMP_MOD_PENGUIN")) != 0;
+    if (pg_debug && !pg_log) pg_log = fopen("penguin_debug.log", "w");
+    if (pg_log) {
+        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d\n", pg_on, pg_slide, pg_swim);
+        fflush(pg_log);
+    }
+}
+
+#define PGLOG(...) do { if (pg_log) { fprintf(pg_log, __VA_ARGS__); fflush(pg_log); } } while (0)
+
+static float pg_getf(uint64_t a) { uint32_t w = LD32(a); float f; memcpy(&f, &w, 4); return f; }
+static void pg_setf(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); ST32(a, w); }
+
+static PgPlayer *pg_slot(uint64_t player) {
+    for (int i = 0; i < 4; i++)
+        if (pg_p[i].player == player) return &pg_p[i];
+    for (int i = 0; i < 4; i++)
+        if (!pg_p[i].player) { memset(&pg_p[i], 0, sizeof pg_p[i]); pg_p[i].player = player; return &pg_p[i]; }
+    static int next;  // (more than 4 players seen over time: reuse the slots in turn)
+    PgPlayer *p = &pg_p[next++ & 3];
+    memset(p, 0, sizeof *p);
+    p->player = player;
+    return p;
+}
+
+
+// ---- speed field finder (penguin_debug=1): which floats of the player follow vx? The game writes vx from another
+// field each frame (penguin_debug 2026-12-19: vx set at the update's start did not hold), so log the floats in the
+// player that equal vx or |vx| while Mario moves; the one that keeps matching is the speed to drive.
+#define SC_LO 0x100
+#define SC_HI 0x2600
+static unsigned sc_same[(SC_HI - SC_LO) / 4], sc_abs[(SC_HI - SC_LO) / 4], sc_frames, sc_dumps;
+__attribute__((unused)) static void pg_scan(uint64_t player, float vx) {
+    if (!pg_log || fabsf(vx) < 0.3f) return;
+    sc_frames++;
+    for (int i = 0; i < (SC_HI - SC_LO) / 4; i++) {
+        int off = SC_LO + 4 * i;
+        if (off == PG_VX) continue;
+        float f = pg_getf(player + off);
+        if (fabsf(f - vx) < 1e-3f) sc_same[i]++;
+        else if (fabsf(f - fabsf(vx)) < 1e-3f) sc_abs[i]++;
+    }
+    if (sc_frames % 300 == 0 && sc_dumps < 20) {
+        sc_dumps++;
+        PGLOG("[penguin] speed fields after %u moving frames:", sc_frames);
+        for (int n = 0; n < 8; n++) {
+            int best = -1; unsigned bv = 0;
+            for (int i = 0; i < (SC_HI - SC_LO) / 4; i++) {
+                unsigned v = sc_same[i] > sc_abs[i] ? sc_same[i] : sc_abs[i];
+                if (v > bv) bv = v, best = i;
+            }
+            if (best < 0 || bv < sc_frames / 4) break;
+            PGLOG(" +%#x(%s %u)", SC_LO + 4 * best, sc_same[best] > sc_abs[best] ? "=vx" : "=|vx|", bv);
+            sc_same[best] |= 0x80000000u, sc_abs[best] |= 0x80000000u;  // (shown: out of the next rounds' picks)
+        }
+        for (int i = 0; i < (SC_HI - SC_LO) / 4; i++) sc_same[i] &= 0x7fffffffu, sc_abs[i] &= 0x7fffffffu;
+        PGLOG("\n");
+    }
+}
+
+static int pg_is_swim(uint32_t st) {
+    return st == ST_SWIM || st == ST_CROUCH_SWIM || st == ST_CROUCH_SWIM_WALK || st == ST_FIRE_SWIM ||
+           st == ST_CROUCH_SWIM_JUMP;
+}
+
+// One frame of one player, before the game's update. Exposed for the test harness.
+void penguin_step(uint64_t player) {
+    if (!pg_loaded || (pg_ticks++ % 64 == 0 && pg_mtime() != pg_ini_mtime)) pg_load();  // (settings changed: again)
+    if (!pg_on || !player) return;
+    uint64_t sp = LD64(PG_STYLE_PTR), info = sp ? LD64(sp + 0x30) : 0;
+    if (!info) return;
+    uint32_t style = LD32(info + 0x1c), form = LD32(player + PG_FORM), st = LD32(player + PG_STATE);
+    int ground = LD32(player + PG_GROUND) & 1;
+    float vx = pg_getf(player + PG_VX);
+    PgPlayer *p = pg_slot(player);
+
+    if (pg_debug && (st != p->last_state || form != p->last_form || style != p->last_style))
+        PGLOG("[penguin] player %#llx style %u form %u state %u -> vx %.3f vy %.3f ground %d\n",
+              (unsigned long long)player, style, form, st, vx, pg_getf(player + PG_VY), ground);
+
+    int penguin = style == PG_STYLE_NSMBU && form == PG_FORM_FIRE;
+    if (!penguin) {
+        p->sliding = 0;
+    } else {
+        // ---- belly slide
+        int crouch = st == ST_CROUCH || st == ST_CROUCH_WALK;
+        if (pg_slide && crouch && ground) {
+            if (!p->sliding) {
+                float before = fabsf(vx) > fabsf(p->last_vx) ? vx : p->last_vx;  // (the crouch's first frame may brake)
+                if (fabsf(before) >= SLIDE_START) {
+                    p->sliding = before > 0 ? 1 : -1;
+                    float f = fabsf(before) / HIGH_SPEED + 0.2f;
+                    f = f > 1.0f ? 1.0f : f < 0.5f ? 0.5f : f;
+                    p->target = fabsf(before) + f > SLIDE_MAX ? SLIDE_MAX : fabsf(before) + f;
+                    PGLOG("[penguin] belly slide starts, dir %d (vx %.3f, target %.3f)\n", p->sliding, before, p->target);
+                    vx = before;
+                }
+            }
+            if (p->sliding) {
+                if (fabsf(vx) < 0.05f && fabsf(p->last_vx) >= 0.5f) {  // (a wall stopped it)
+                    PGLOG("[penguin] belly slide stopped by a wall\n");
+                    p->sliding = 0;
+                } else {
+                    float cur = fabsf(p->last_vx) > fabsf(vx) ? fabsf(p->last_vx) : fabsf(vx);  // (no braking)
+                    cur = cur < p->target ? (cur + SLIDE_ACCEL > p->target ? p->target : cur + SLIDE_ACCEL) : p->target;
+                    vx = cur * (float)p->sliding;
+                    pg_setf(player + PG_VX, vx);
+                    pg_setf(player + PG_SPEED, vx);
+                }
+            }
+        } else if (p->sliding) {
+            PGLOG("[penguin] belly slide ends (state %u, ground %d)\n", st, ground);
+            p->sliding = 0;
+        }
+        // ---- fast swimming
+        if (pg_swim && pg_is_swim(st) && fabsf(vx) > 0.3f && fabsf(vx) < SWIM_MAX) {
+            float nv = vx * SWIM_GAIN;
+            if (fabsf(nv) > SWIM_MAX) nv = nv > 0 ? SWIM_MAX : -SWIM_MAX;
+            pg_setf(player + PG_VX, nv);
+            pg_setf(player + PG_SPEED, nv);
+            vx = nv;
+        }
+    }
+    p->last_state = st, p->last_form = form, p->last_style = style, p->last_vx = vx;
+}
+
+// ---- the mod host's entry points
+PG_EXPORT void mod_init(void) { pg_loaded = 0; memset(pg_p, 0, sizeof pg_p); }
+PG_EXPORT void mod_player_frame(uint64_t player) { penguin_step(player); }
