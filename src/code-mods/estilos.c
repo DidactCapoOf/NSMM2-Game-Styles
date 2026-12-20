@@ -334,6 +334,18 @@ static void music_to(int v, const char *dir) {
     if (v && !bars_mem) {
         if (!bars_mem) { LOG("[estilos] music: the bank is not in memory yet, NSMBU's music kept\n"); v = 0; }
     }
+    {   // (any stream file not ready for this start (new, too small, made since): NSMBU's music this time)
+        int notready = 0;
+        while (fgets(line, sizeof line, f)) {
+            char name[160]; long size = 0;
+            if (sscanf(line, "%159s %ld", name, &size) != 2) continue;
+            snprintf(dst, sizeof dst, "mods\\%s\\romfs\\" STREAM_DIR "%s.bwav", dir, name);
+            long fs_ = fsize(dst);
+            if (fs_ < size || made_after_start(dst)) notready++;
+        }
+        rewind(f);
+        if (v && notready) { LOG("[estilos] music: %d stream files not ready until the next start, NSMBU's music kept\n", notready); v = 0; }
+    }
     int n = 0, want = 0, fresh = 0;
     while (fgets(line, sizeof line, f)) {
         char name[160]; long size = 0;
@@ -356,6 +368,21 @@ static void music_to(int v, const char *dir) {
             fresh++;
             continue;
         }
+        if (fsize(dst) < size) {  // (a bigger track than when the file was made: made again, NSMBU's stream and
+            char org[512]; long on = 0;  // zeros up to the new size, used from the next start)
+            snprintf(org, sizeof org, ORIG STREAM_DIR "%s.bwav", name);
+            unsigned char *b = slurp(org, &on);
+            FILE *o = b ? fopen(dst, "wb") : NULL;
+            if (o) {
+                fwrite(b, 1, (size_t)on, o);
+                static unsigned char z2[65536];
+                for (long left = size - on; left > 0; left -= 65536) fwrite(z2, 1, (size_t)(left < 65536 ? left : 65536), o);
+                fclose(o);
+            }
+            free(b);
+            fresh++;
+            continue;
+        }
         if (made_after_start(dst)) { fresh++; continue; }
         want++, n += put_over(dst, src, 2);
     }
@@ -367,7 +394,7 @@ static void music_to(int v, const char *dir) {
     snprintf(src, sizeof src, "mods\\%s\\fuentes\\CourseSceneBGM_WU_wii.bars", dir);
     unsigned char *wb = slurp(src, &wl);
     if (fresh) LOG("[estilos] music: %d stream files made now, they count from the next start\n", fresh);
-    if (ob && wb && ol == wl && ol > 0x100 && !fresh && n == want) {
+    if (ob && wb && ol == wl && ol > 0x100 && (!v || (!fresh && n == want))) {
         if (bars_mem && memcmp(bars_mem, ob, (size_t)bars_len) && memcmp(bars_mem, wb, (size_t)bars_len)) {
             LOG("[estilos] music bank: the copy found is no longer there\n");  // (see the textures)
             bars_mem = NULL;
@@ -382,34 +409,46 @@ static void music_to(int v, const char *dir) {
 // ---- textures loaded once at boot (palette icons, the style logo: StaticModel.pack): fuentes\texturas.bin (tools/
 // texpatch.py) holds their NSMBU and NSMB Wii bytes; they are found in the game's memory by a unique anchor and the
 // look of the variant is written over them (the recomp uploads textures again when their memory changes).
+// The same for the models: WU_Model.pack is read whole at boot and kept in memory (changing its file later did
+// nothing: the Super Acorn kept its look, 2026-12-20), so fuentes\modelos.bin (tools/pack_inplace.py: the Wii pack
+// with the original's exact layout) is written over that copy, before the style's models are made.
 typedef struct { uint8_t *o, *n; uint32_t len, aoff, alen; uint8_t *at[4]; int nat; } TexPatch;
-static TexPatch tp[512];
-static int ntp = -1;
-static uint8_t *tp_file;
-static void tex_load(const char *dir) {
+typedef struct {
+    const char *file, *what;
+    TexPatch *tp;
+    int ntp, searched;  // (ntp -1: not read yet)
+    uint8_t *data;
+} PatchSet;
+static PatchSet ps_tex = {"texturas.bin", "textures", NULL, -1, 0, NULL};
+static PatchSet ps_mod = {"modelos.bin", "models", NULL, -1, 0, NULL};
+static void ps_load(PatchSet *ps, const char *dir) {
     char path[512]; long sz = 0;
-    snprintf(path, sizeof path, "mods\\%s\\fuentes\\texturas.bin", dir);
-    tp_file = slurp(path, &sz);
-    ntp = 0;
-    if (!tp_file || sz < 8 || memcmp(tp_file, "WTEX", 4)) return;
-    uint32_t cnt; memcpy(&cnt, tp_file + 4, 4);
+    snprintf(path, sizeof path, "mods\\%s\\fuentes\\%s", dir, ps->file);
+    ps->data = slurp(path, &sz);
+    ps->ntp = 0;
+    if (!ps->data || sz < 8 || memcmp(ps->data, "WTEX", 4)) return;
+    uint32_t cnt; memcpy(&cnt, ps->data + 4, 4);
+    if (cnt > 4096) return;
+    ps->tp = calloc(cnt ? cnt : 1, sizeof(TexPatch));
     long o = 8;
-    for (uint32_t i = 0; i < cnt && ntp < 512 && o + 12 <= sz; i++) {
-        TexPatch *t = &tp[ntp];
-        memcpy(&t->len, tp_file + o, 4), memcpy(&t->aoff, tp_file + o + 4, 4), memcpy(&t->alen, tp_file + o + 8, 4);
+    for (uint32_t i = 0; i < cnt && o + 12 <= sz; i++) {
+        TexPatch *t = &ps->tp[ps->ntp];
+        memcpy(&t->len, ps->data + o, 4), memcpy(&t->aoff, ps->data + o + 4, 4), memcpy(&t->alen, ps->data + o + 8, 4);
         o += 12;
         if (o + 2 * (long)t->len > sz || t->aoff + t->alen > t->len || t->alen < 8) break;
-        t->o = tp_file + o, t->n = tp_file + o + t->len, t->nat = 0;
+        t->o = ps->data + o, t->n = ps->data + o + t->len, t->nat = 0;
         o += 2 * t->len;
-        ntp++;
+        ps->ntp++;
     }
 }
-static void tex_find(void) {
+static void ps_find(PatchSet *ps) {
     // (each patch twice in the table: by its NSMBU anchor and by its Wii one, the memory may hold either look)
-    static int16_t head[65536]; static int16_t next[1024];
-    memset(head, -1, sizeof head);
-    for (int j = 0; j < 2 * ntp; j++) {
-        TexPatch *t = &tp[j >> 1];
+    int16_t *head = malloc(sizeof(int16_t) * 65536);  // (not static: textures and models may be searched at once)
+    int16_t *next = malloc(sizeof(int16_t) * 2 * ps->ntp);
+    if (!next || !head) { free(next), free(head); return; }
+    memset(head, -1, sizeof(int16_t) * 65536);
+    for (int j = 0; j < 2 * ps->ntp; j++) {
+        TexPatch *t = &ps->tp[j >> 1];
         uint64_t k; memcpy(&k, ((j & 1) ? t->n : t->o) + t->aoff, 8);
         uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
         next[j] = head[h], head[h] = (int16_t)j;
@@ -426,7 +465,7 @@ static void tex_find(void) {
             uint64_t k = *(const uint64_t *)q;
             uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
             for (int j = head[h]; j >= 0; j = next[j]) {
-                TexPatch *t = &tp[j >> 1];
+                TexPatch *t = &ps->tp[j >> 1];
                 uint8_t *base = q - t->aoff;
                 if (base < p || base + t->len > end || t->nat >= 4) continue;
                 if (memcmp(q, t->o + t->aoff, t->alen) && memcmp(q, t->n + t->aoff, t->alen)) continue;
@@ -437,33 +476,35 @@ static void tex_find(void) {
             }
         }
     }
-    LOG("[estilos] textures: %d of %d found in memory\n", found, ntp);
+    free(next), free(head);
+    LOG("[estilos] %s: %d of %d found in memory\n", ps->what, found, ps->ntp);
 }
-static void tex_to(int v, const char *dir) {
-    if (ntp < 0) tex_load(dir);
-    if (!ntp) return;
-    static int searched;  // (searched again at each change until all are found: at boot they are not loaded yet)
-    if (!searched) {
-        for (int i = 0; i < ntp; i++) tp[i].nat = 0;
-        tex_find();
-        searched = 1;
-        for (int i = 0; i < ntp; i++) if (!tp[i].nat) searched = 0;
+static void ps_to(PatchSet *ps, int v, const char *dir) {
+    if (ps->ntp < 0) ps_load(ps, dir);
+    if (!ps->ntp) return;
+    if (!ps->searched) {  // (searched again at each change until all are found: at boot they are not loaded yet)
+        for (int i = 0; i < ps->ntp; i++) ps->tp[i].nat = 0;
+        ps_find(ps);
+        ps->searched = 1;
+        for (int i = 0; i < ps->ntp; i++) if (!ps->tp[i].nat) ps->searched = 0;
     }
     // (a copy found earlier may have been a loading buffer the game has freed since: memory that no longer holds
     // exactly one of the two looks is not ours any more, and writing there broke the game's heap (crash 2026-12-20))
     int n = 0, gone = 0;
-    for (int i = 0; i < ntp; i++)
-        for (int k = 0; k < tp[i].nat; k++) {
-            uint8_t *a = tp[i].at[k];
-            if (memcmp(a, tp[i].o, tp[i].len) && memcmp(a, tp[i].n, tp[i].len)) {
-                tp[i].at[k--] = tp[i].at[--tp[i].nat], gone++, searched = 0;
+    for (int i = 0; i < ps->ntp; i++)
+        for (int k = 0; k < ps->tp[i].nat; k++) {
+            TexPatch *t = &ps->tp[i];
+            uint8_t *a = t->at[k];
+            if (memcmp(a, t->o, t->len) && memcmp(a, t->n, t->len)) {
+                t->at[k--] = t->at[--t->nat], gone++, ps->searched = 0;
                 continue;
             }
-            memcpy(a, v ? tp[i].n : tp[i].o, tp[i].len), n++;
+            memcpy(a, v ? t->n : t->o, t->len), n++;
         }
-    if (gone) LOG("[estilos] textures: %d copies no longer there, left alone\n", gone);
-    LOG("[estilos] textures of %s written (%d)\n", v ? "NSMB Wii" : "NSMBU", n);
+    if (gone) LOG("[estilos] %s: %d copies no longer there, left alone\n", ps->what, gone);
+    LOG("[estilos] %s of %s written (%d)\n", ps->what, v ? "NSMB Wii" : "NSMBU", n);
 }
+static void tex_to(int v, const char *dir) { ps_to(&ps_tex, v, dir); }
 
 // (the editor sends the Wii/DS button a press of its own when it starts (the ghost press of 2026-12-20, it began a
 // style change by itself): presses in the first 1.5 s after the editor starts (its idle step called again after a
@@ -546,11 +587,11 @@ static void swap_to(int v) {
         if (fsize(dst) < 0) continue;
         want++, n += put_over(dst, src, 0);
     }
+    // (the models: written over the copy of WU_Model.pack the game keeps in memory, now, before the style loads
+    // them; the file itself stays NSMBU's, read at the next start)
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
-    if (v) snprintf(src, sizeof src, "mods\\%s\\fuentes\\WU_Model.pack", dir);
-    else snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
-    if (v && fsize(src) < 0) snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
-    want++, n += put_over(dst, src, 0);
+    snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
+    ps_to(&ps_mod, v, dir);
     // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
     // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
     bg_start(v, dir);
@@ -573,6 +614,16 @@ static void save_state(void) {
 }
 __declspec(dllexport) void mod_init(void) {
     LOG("[estilos] loaded\n");
+    {   // (once: the mod's WU_Model.pack goes back to NSMBU's bytes; the Wii models are now written in memory)
+        char mk[256], dst[256];
+        snprintf(mk, sizeof mk, "mods\\nsmb_wii\\fuentes\\pack_original.txt");
+        snprintf(dst, sizeof dst, "mods\\nsmb_wii\\romfs\\Pack\\WU_Model.pack");
+        if (fsize(mk) < 0 && fsize(dst) >= 0 && put_over(dst, ORIG "Pack\\WU_Model.pack", 0)) {
+            FILE *f = fopen(mk, "w");
+            if (f) fputs("1\n", f), fclose(f);
+            LOG("[estilos] WU_Model.pack of the mod: NSMBU's again (models are switched in memory now)\n");
+        }
+    }
     FILE *f = fopen(STATE_FILE, "r");
     unsigned long pid = 0; int v = 0;
     if (f) {
@@ -613,7 +664,9 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (!seen_commit) { seen_commit = 1; LOG("[estilos] editor style steps hooked\n"); }
         {
             ULONGLONG now = GetTickCount64();
-            if (now - last_commit > 500) quiet_until = now + 1500;  // (the editor starts, or comes back)
+            // (the editor starts, or comes back after a while, e.g. from playing; not after a style change's short
+            // pause: a player's quick press right after one was taken for the ghost, 2026-12-20)
+            if (!last_commit || now - last_commit > 3000) { quiet_until = now + 6000; LOG("[estilos] editor (re)started at %llu ms\n", now); }
             last_commit = now;
         }
         if (!second_ready || !guest_ptr(x[0])) return 0;
@@ -740,15 +793,15 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         int v = which_pane(R64(ev + 0x08));
         if (v && !menu_armed) {
             static int ng;
-            if (ng++ < 20) LOG("[estilos] %s press ignored: the style menu was not opened (the editor's own at its start)\n",
-                               v == 1 ? "Wii" : "DS");
+            if (ng++ < 20) LOG("[estilos] %s press ignored at %llu ms: the editor's own, at its start\n",
+                               v == 1 ? "Wii" : "DS", (unsigned long long)GetTickCount64());
             return 0;
         }
         if (v) {  // (spy: what tells a press in the open menu from a tap where the closed menu's button was)
             const uint32_t *e = (const uint32_t *)(uintptr_t)ev;
             uint64_t pn = R64(ev + 0x08);
-            LOG("[estilos] %s event at main+%#llx: ev %08x %08x %08x %08x %08x %08x %08x %08x | pane+0x50.. %016llx %016llx\n",
-                v == 1 ? "Wii" : "DS", (unsigned long long)(addr - 0x7000000000ull), e[0], e[1], e[2], e[3], e[4], e[5], e[6],
+            LOG("[estilos] (%llu ms) %s event at main+%#llx: ev %08x %08x %08x %08x %08x %08x %08x %08x | pane+0x50.. %016llx %016llx\n",
+                GetTickCount64(), v == 1 ? "Wii" : "DS", (unsigned long long)(addr - 0x7000000000ull), e[0], e[1], e[2], e[3], e[4], e[5], e[6],
                 e[7], (unsigned long long)R64(pn + 0x50), (unsigned long long)R64(pn + 0x58));
             if (guest_ptr(x[0])) {  // (the menu's state, to tell a real press from the one the editor sends at its start)
                 uint64_t m = x[0];

@@ -270,9 +270,14 @@ PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     if (to < 51 || to > 53) return 0;
     for (int i = 0; i < 4; i++)
         if (pg_p[i].player == player && pg_p[i].penguin) {
+            // (skipping the change left Mario half in the acorn's state: falling pose for good, 2026-12-20. Now a
+            // real change to plain falling; when he already falls, the request is dropped)
+            uint32_t cur = LD32(player + PG_STATE);
             static unsigned n;
-            if (n++ < 50) PGLOG("[penguin] the acorn's state %u skipped\n", to);
-            return 1;
+            if (n++ < 50) PGLOG("[penguin] the acorn's state %u -> %s (state %u)\n", to, cur == ST_FALL ? "dropped" : "fall", cur);
+            if (cur == ST_FALL) return 1;
+            x[1] = ST_FALL;
+            return 0;
         }
     return 0;
 }
