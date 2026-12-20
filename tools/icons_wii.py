@@ -84,6 +84,29 @@ def render_icon(spec, box, W=128, H=128):
     return (np.clip(alb, 0, 1) * 255 + .5).astype(np.uint8)
 
 
+def extra_icons():
+    """Blocks and ground: from the Wii tiles the ground converter uses (auto_wii), with its rounded block look."""
+    import auto_wii as aw
+    cts = aw.tileset('Pa0_jyotyu')
+    blk = lambda c, r: aw.block_look(aw.up32(cts.crop((c * 32, r * 32, c * 32 + 32, r * 32 + 32))))
+    out = {'P_RengaBlock_00': blk(16, 1), 'P_HatenaBlock_00': blk(17, 1), 'P_HardBlock_00': blk(19, 1)}
+    roles = aw.wii_roles(aw.THEMES['plain'][0])
+    g = Image.new('RGBA', (128, 128), (0, 0, 0, 0))
+    for x in (0, 1):
+        for y, f in ((0, dict(T=True, B=False, L=False, R=False)), (1, dict(T=False, B=False, L=False, R=False))):
+            g.paste(aw.up_ctx(aw.cell24(roles, f, x), roles, f, x), (x * 64, y * 64))
+    out['P_Ground_00'] = g
+    return out
+
+
+def fit(im, box, W=128, H=128):
+    ux0, ux1, uy0, uy1 = box
+    w, h = ux1 - ux0 + 1, uy1 - uy0 + 1
+    c = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    c.alpha_composite(im.convert('RGBA').resize((w, h), Image.LANCZOS), (ux0, uy0))
+    return np.asarray(c)
+
+
 def build():
     """-> (original bntx, patched bntx, {icon: image})"""
     b = palette_bntx()
@@ -109,6 +132,12 @@ def build():
             im = im.copy(); im[mk] = o[mk]
         bntx_any.encode_into(nb, idx[name], im)
         out[name] = im
+    for name, im in extra_icons().items():
+        if name in idx:
+            o = orig[name]
+            r = fit(im, ew.bbox(o[..., 3] / 255))
+            bntx_any.encode_into(nb, idx[name], r)
+            out[name] = r
     return b, bytes(nb), out
 
 

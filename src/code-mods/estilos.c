@@ -405,12 +405,14 @@ static void tex_load(const char *dir) {
     }
 }
 static void tex_find(void) {
-    static int16_t head[65536]; static int16_t next[512];
+    // (each patch twice in the table: by its NSMBU anchor and by its Wii one, the memory may hold either look)
+    static int16_t head[65536]; static int16_t next[1024];
     memset(head, -1, sizeof head);
-    for (int i = 0; i < ntp; i++) {
-        uint64_t k; memcpy(&k, tp[i].o + tp[i].aoff, 8);
+    for (int j = 0; j < 2 * ntp; j++) {
+        TexPatch *t = &tp[j >> 1];
+        uint64_t k; memcpy(&k, ((j & 1) ? t->n : t->o) + t->aoff, 8);
         uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
-        next[i] = head[h], head[h] = (int16_t)i;
+        next[j] = head[h], head[h] = (int16_t)j;
     }
     MEMORY_BASIC_INFORMATION mi;
     int found = 0;
@@ -423,13 +425,15 @@ static void tex_find(void) {
         for (uint8_t *q = p; q + 64 <= end; q += 16) {
             uint64_t k = *(const uint64_t *)q;
             uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
-            for (int i = head[h]; i >= 0; i = next[i]) {
-                TexPatch *t = &tp[i];
+            for (int j = head[h]; j >= 0; j = next[j]) {
+                TexPatch *t = &tp[j >> 1];
                 uint8_t *base = q - t->aoff;
                 if (base < p || base + t->len > end || t->nat >= 4) continue;
                 if (memcmp(q, t->o + t->aoff, t->alen) && memcmp(q, t->n + t->aoff, t->alen)) continue;
                 if (memcmp(base, t->o, t->len) && memcmp(base, t->n, t->len)) continue;
-                t->at[t->nat++] = base, found++;
+                int dup = 0;
+                for (int k2 = 0; k2 < t->nat; k2++) dup |= t->at[k2] == base;
+                if (!dup) t->at[t->nat++] = base, found++;
             }
         }
     }
@@ -461,6 +465,11 @@ static void tex_to(int v, const char *dir) {
     LOG("[estilos] textures of %s written (%d)\n", v ? "NSMB Wii" : "NSMBU", n);
 }
 
+// (the editor sends the Wii/DS button a press of its own when it starts (the ghost press of 2026-12-20, it began a
+// style change by itself): presses in the first 1.5 s after the editor starts (its idle step called again after a
+// pause) are not the player's)
+static ULONGLONG last_commit, quiet_until;
+#define menu_armed (GetTickCount64() >= quiet_until)
 static int swapped = -1;  // what the files hold now (-1 unknown)
 // the variant the mod's files hold now (so a start of the game in NSMBU writes nothing when they are NSMBU's)
 static int mark_read(const char *dir) {
@@ -602,6 +611,11 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     }
     if (addr == COMMIT_FN) {
         if (!seen_commit) { seen_commit = 1; LOG("[estilos] editor style steps hooked\n"); }
+        {
+            ULONGLONG now = GetTickCount64();
+            if (now - last_commit > 500) quiet_until = now + 1500;  // (the editor starts, or comes back)
+            last_commit = now;
+        }
         if (!second_ready || !guest_ptr(x[0])) return 0;
         // (set right before the editor reads its requests: set earlier, the end of step 1 dropped it)
         if (R32(x[0] + 0x16c4) != 4 || ++second_ready < 10) return 0;
@@ -669,6 +683,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     if (addr == HILITE_FN) {
         uint64_t m = x[0];
         if (!guest_ptr(m)) return 0;
+
         uint32_t n = R32(m + 0x2a0);
         uint64_t a = R64(m + 0x2a8);
         static int dumped;
@@ -681,9 +696,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             }
         if (dumped < 7) LOG("[estilos] cursor to current style (variant %d), wii pane %#llx ds %#llx\n", variant,
                             (unsigned long long)pane_wii, (unsigned long long)pane_ds);
-        // (NSMB Wii/DS are NSMBU for the game: its mark would go on the NSMBU button. The Wii and DS buttons have no
-        // object of the game's own a mark can point at, so with them no button is marked)
-        if (applied && guest_ptr(R64(m + 0x48)) && R32(R64(m + 0x48) + 0x16c4) == 3) return 1;
+        // (not skipped for Wii/DS: this call also refreshes the editor's style button, which kept 3D World's logo)
         return 0;
     }
     uint64_t ev = x[1];
@@ -695,6 +708,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         uint32_t id2 = R32(ev + 0x10);
         if (id2 == 0xffffffffu) {  // (the Wii/DS button reaches this one too: same rewrite as below)
             int v = which_pane(R64(ev + 0x08));
+            if (v && !menu_armed) return 0;
             if (v) {
                 W32(ev + 0x10, NSMBU_BTN);
                 id2 = NSMBU_BTN;
@@ -724,12 +738,24 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     uint32_t id = R32(ev + 0x10);
     if (id == 0xffffffffu) {
         int v = which_pane(R64(ev + 0x08));
+        if (v && !menu_armed) {
+            static int ng;
+            if (ng++ < 20) LOG("[estilos] %s press ignored: the style menu was not opened (the editor's own at its start)\n",
+                               v == 1 ? "Wii" : "DS");
+            return 0;
+        }
         if (v) {  // (spy: what tells a press in the open menu from a tap where the closed menu's button was)
             const uint32_t *e = (const uint32_t *)(uintptr_t)ev;
             uint64_t pn = R64(ev + 0x08);
             LOG("[estilos] %s event at main+%#llx: ev %08x %08x %08x %08x %08x %08x %08x %08x | pane+0x50.. %016llx %016llx\n",
                 v == 1 ? "Wii" : "DS", (unsigned long long)(addr - 0x7000000000ull), e[0], e[1], e[2], e[3], e[4], e[5], e[6],
                 e[7], (unsigned long long)R64(pn + 0x50), (unsigned long long)R64(pn + 0x58));
+            if (guest_ptr(x[0])) {  // (the menu's state, to tell a real press from the one the editor sends at its start)
+                uint64_t m = x[0];
+                LOG("[estilos]   menu %#llx: +280 %08x +288 %016llx +290 %08x +298 %08x +29c %08x +2e0 %08x +2e8 %08x\n",
+                    (unsigned long long)m, R32(m + 0x280), (unsigned long long)R64(m + 0x288), R32(m + 0x290),
+                    R32(m + 0x298), R32(m + 0x29c), R32(m + 0x2e0), R32(m + 0x2e8));
+            }
             W32(ev + 0x10, NSMBU_BTN);
             if (variant != v) LOG("[estilos] %s chosen (as NSMBU) at main+%#llx\n", v == 1 ? "NSMB Wii" : "NSMB DS",
                                   (unsigned long long)(addr - 0x7000000000ull));
