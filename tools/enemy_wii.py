@@ -13,16 +13,62 @@ GAME = '/mnt/user-data/uploads/Juegos/Mario Maker Mod/SMM2Recomp-windows-x86_64/
 WIIOBJ = '/mnt/user-data/uploads/Juegos/Mario Maker Mod/NSMBWii/DATA/files/Object/'
 SS = 4  # supersampling
 
-# NSMBU model -> (Wii arc, Wii model, {NSMBU anim: (Wii anim, Wii cycle length or None = whole)}, view yaw)
+# NSMBU model -> (Wii arc, view yaw, {NSMBU frame group: (Wii model, Wii animation or None, cycle or None, spin)})
+# cycle: Wii frames for one NSMBU loop (None = the whole animation); spin: turn the model a full circle over the
+# group (NSMBU's "Yrot_" shell frames). Groups not listed keep NSMBU's frames.
+E = lambda m, a=None, c=None, spin=False: (m, a, c, spin)
 ENEMIES = {
-    'WU_Enemy_kuribo': ('kuribo', 'kuribo', {'walk': ('walk', 60), 'damage': ('damage', None),
-                                             'swim': ('walk', 60), 'swim_wait': ('walk', 60)}, -35),
+    'WU_Enemy_kuribo': ('kuribo', -35, {'walk': E('kuribo', 'walk', 60), 'damage': E('kuribo', 'damage'),
+                                         'swim': E('kuribo', 'walk', 60), 'swim_wait': E('kuribo', 'walk', 60)}),
+    'WU_Enemy_nokonokoA': ('nokonokoA', -35, {'walkA': E('nokonokoA', 'walkA'), 'flyA': E('nokonokoA', 'flyA'),
+                                               'revival': E('nokonoko_shell', 'revival_shell'),
+                                               'Yrot_nokonokoA_shell': E('nokonoko_shell', None, None, True)}),
+    'WU_Enemy_togezo': ('togezo', -35, {'walk': E('togezo', 'walk'), 'togezo_shell2': E('togezo_shell', None, None, True),
+                                         'Yrot_togezo_shell': E('togezo_shell', None, None, True)}),
+    'WU_Enemy_met': ('met', -35, {'walk': E('met', 'walk'), 'met_shell_model2': E('met_shell', None, None, True),
+                                   'Yrot_met_shell': E('met_shell', None, None, True)}),
+    'WU_Enemy_togemetA': ('met_toge', -35, {'walk': E('met_toge', 'walk')}),
+    'WU_Enemy_teresa': ('teresa', -20, {'edited_wait': E('teresaA', 'wait'),
+                                         'shay_teresaB': E('teresaB', 'shay_teresaB')}),
+    'WU_Enemy_killer': ('killer', -90, {'search': E('killer', 'search')}),
+#   'WU_Enemy_pukupukuA': ('pukupuku', -60, {'swim': E('pukupuku', 'swim', 72)}),
+    'WU_Enemy_karon': ('karon', -35, {'walk': E('karon', 'walk'), 'down': E('karon', 'down'),
+                                       'revive': E('karon', 'revive'), 'big_stop': E('karon', 'big_stop')}),
+    'WU_Enemy_bombhei': ('bombhei', -35, {'walk': E('bombhei', 'walk'), 'stop': E('bombhei', 'stop')}),
+    'WU_Enemy_gesso': ('gesso', 0, {'edited_te_pata': E('gesso', 'swim2')}),
+    'WU_Enemy_jugem': ('jugem', -30, {'wait': E('jugem', 'wait'), 'throw': E('jugem', 'throw'),
+                                       'throwR': E('jugem', 'throw'), 'dead': E('jugem', 'dead')}),
+    'WU_Enemy_jugem_cloud': ('jugem', -30, {'cloud': E('cloud', 'cloud_wait')}),
+#   'WU_Enemy_packun': ('pakkun', -30, {'dokan_attack': E('pakkun', 'dokan_attack')}),
+#   'WU_Enemy_packunblack': ('pakkun_black', -30, {'attack': E('pakkun_black', 'attack')}),
+    'WU_Enemy_bros': ('bros', -35, {'walk': E('bros', 'walk'), 'throw': E('bros', 'throw'),
+                                     'throw_held': E('bros', 'throw'), 'jump_st': E('bros', 'jump_st'),
+                                     'jump_md': E('bros', 'jump_md'), 'jump_ed': E('bros', 'jump_ed'),
+                                     'dead': E('bros', 'dead'), 'bros_hammer': E('bros_hammer')}),
+    'WU_Enemy_wanwan': ('wanwan', -35, {'wait': E('wanwan', 'wait')}),
+    'WU_Enemy_fishbone': ('fishbone', -60, {'swim': E('fishbone', 'swim'), 'attack': E('fishbone', 'attack'),
+                                             'attack_st': E('fishbone', 'attack_st')}),
+    'WU_Enemy_choropoo': ('choropoo', -30, {'walk': E('choropoo', 'walk'), 'go_out_st': E('choropoo', 'go_out_st')}),
+#   'WU_Enemy_gabon': (later: renders black)
+    'WU_Enemy_hanachan': ('hanachan_body', -45, {'walk_normal_body': E('hanachan_body', 'walk_normal'),
+                                                  }),  # (angry: red in NSMBU, a colour animation in Wii: later)
+    'WU_Enemy_kameck': ('kameck', -30, {'wait': E('kameck', 'wait')}),
+#   'WU_Enemy_wingcommon': ('wing', -35, {'wing_pata': E('wing', 'wing_pata')}),
+    'WU_Item_kinoko': ('I_kinoko', 0, {'out2': E('I_kinoko', 'wait2')}),
+    'WU_Item_flower': ('I_fireflower', 0, {'wait': E('I_fireflower', 'wait2'), 'out2': E('I_fireflower', 'out2')}),
+    'WU_Item_star': ('I_star', 0, {'wait2': E('I_star', 'wait2')}),
+    'WU_Item_special': ('I_propeller', 0, {'I_propeller': E('I_propeller_model', 'wait2')}),
 }
 
 
-def load_wii(arc, model):
+def load_wii(arc, model=None):
     fs = wii_tex.u8_files(open(WIIOBJ + arc + '.arc', 'rb').read())
     d = [v for k, v in fs.items() if k.endswith('.brres')][0]
+    if model is None:
+        models = {k: mdl0.Model(d, o) for k, o in mdl0.brres_group(d, '3DModels(NW4R)').items()}
+        tex = {k: v.convert('RGBA') for k, v in wii_tex.brres_textures(d).items()}
+        anims = {k: mdl0.Chr0(d, o) for k, o in mdl0.brres_group(d, 'AnmChr(NW4R)').items()}
+        return models, tex, anims
     m = mdl0.Model(d, mdl0.brres_group(d, '3DModels(NW4R)')[model])
     tex = {k: v.convert('RGBA') for k, v in wii_tex.brres_textures(d).items()}
     anims = {k: mdl0.Chr0(d, o) for k, o in mdl0.brres_group(d, 'AnmChr(NW4R)').items()}
@@ -50,8 +96,8 @@ def bbox(alpha, th=0.5):
 
 
 def convert(name):
-    arc, model, amap, yaw = ENEMIES[name]
-    m, tex, anims = load_wii(arc, model)
+    arc, yaw, amap = ENEMIES[name]
+    models, tex, anims = load_wii(arc)
     pack = sarc(open(GAME + 'Pack/WU_Model.pack', 'rb').read())
     zs = pack[f'Model/{name}.Nin_NX_NVN.zs']
     raw = zstandard.ZstdDecompressor().decompress(zs, max_output_size=1 << 28)
@@ -66,11 +112,13 @@ def convert(name):
         mm = re.match(r'(.+)_(Alb|Nrm)\.(\d+)$', t['name'])
         if mm:
             groups.setdefault(mm.group(1), {}).setdefault(int(mm.group(3)), {})[mm.group(2)] = i
-    view = sr.rot_y(yaw)
     sheets = []
     for g, frames in groups.items():
-        wanim, cyc = amap.get(g, (None, None))
-        anim = anims.get(wanim)
+        if g not in amap:
+            continue
+        mname, wanim, cyc, spin = amap[g]
+        m = models[mname]
+        anim = anims.get(wanim) if wanim else None
         keys = sorted(frames)
         span = (keys[-1] + (keys[1] - keys[0] if len(keys) > 1 else 1))
         # NSMBU framing of this animation (union of its albedo frames)
@@ -85,10 +133,12 @@ def convert(name):
         total = anim.frames if anim else 1
         cyc = cyc or total
         fr_of = lambda k: (k / span) * cyc if anim else 0
+        view_of = lambda k: sr.rot_y(yaw + (360.0 * k / span if spin else 0))
+        view = view_of(keys[0])
         pts = []
         for k in keys:
             loc = anim.local(m, fr_of(k)) if anim else None
-            P = np.concatenate([x[1].reshape(-1, 3) for x in m.mesh(m.pose(loc)) if len(x[1])]) @ view.T
+            P = np.concatenate([x[1].reshape(-1, 3) for x in m.mesh(m.pose(loc)) if len(x[1])]) @ view_of(k).T
             pts.append(P)
         P = np.concatenate(pts)
         mx0, mx1, my0, my1 = P[:, 0].min(), P[:, 0].max(), P[:, 1].min(), P[:, 1].max()
@@ -97,12 +147,13 @@ def convert(name):
         cx = (mx0 + mx1) / 2 - ((ux0 + ux1 + 1) / 2 - W / 2) / scale
         cy = my0 + ((H - (uy1 + 1)) - H / 2) / scale * -1
         cy = my0 - (H / 2 - (uy1 + 1)) / scale
-        center_view = np.array([cx, cy + 0 * 0, 0.0])
-        center = view.T @ center_view
+        center_view = np.array([cx, cy, 0.0])
         row = []
         for k in keys:
-            rgba, nrm = render_frame(m, tex, anim, fr_of(k), view, W, H, center, scale)
-            alb, nv = down(rgba, nrm, W, H)
+            vk = view_of(k)
+            Wk, Hk = infos[frames[k]['Alb']]['w'], infos[frames[k]['Alb']]['h']  # (frames can differ in size)
+            rgba, nrm = render_frame(m, tex, anim, fr_of(k), vk, Wk, Hk, vk.T @ center_view, scale)
+            alb, nv = down(rgba, nrm, Wk, Hk)
             al8 = (np.clip(alb, 0, 1) * 255 + .5).astype(np.uint8)
             # (premultiplied-looking edges like NSMBU's: colour kept under transparent pixels)
             bntx_any.encode_into(b, frames[k]['Alb'], al8)

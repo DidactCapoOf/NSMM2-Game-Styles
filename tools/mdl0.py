@@ -234,6 +234,7 @@ class Model:
         """material offset -> first texture name."""
         d = self.d
         self.mat_tex = {}
+        self.mat_texs = {}
         mats = group(d, self.secs[8]) if self.secs[8] else []
         self.mat_names = [n for n, _ in mats]
         mat_off = {o: i for i, (_, o) in enumerate(mats)}
@@ -243,8 +244,12 @@ class Model:
                 for k in range(n):
                     mo_, lo_ = be('ii', d, o + 4 + 8 * k)
                     mi = mat_off.get(o + mo_)
-                    if mi is not None and mi not in self.mat_tex:
-                        self.mat_tex[mi] = tname
+                    if mi is not None:
+                        self.mat_texs.setdefault(mi, []).append(tname)
+        # (a material's colour texture: not its light/reflection map, lm_*)
+        for mi, names in self.mat_texs.items():
+            col = [n for n in names if not n.lower().startswith('lm_') and 'env' not in n.lower()]
+            self.mat_tex[mi] = (col or names)[0]
 
     # -- posing
     def pose(self, local=None):
