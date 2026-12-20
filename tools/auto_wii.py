@@ -62,6 +62,13 @@ def tileset(name):
 _cache = {}
 
 
+# The user wants the original pixels, not AI-redrawn ones: the "x4 upscale" is a plain bilinear resize (as the Wii's
+# own texture filtering would magnify them).
+NO_AI = True
+if NO_AI:
+    upscale.run = lambda model, img: img.resize((img.width * 4, img.height * 4), Image.BILINEAR)
+
+
 def up32(img32):
     """A 32 px Wii cell -> its 24 px tile at 64 px (Real-ESRGAN x4, crop, resize); cached."""
     key = img32.tobytes()
@@ -115,7 +122,8 @@ def ground_plan():
                 inner = None
                 if not f['T'] and gm.mean() > .05:
                     gl, gr = gm[:, :32].mean(), gm[:, 32:].mean()
-                    inner = 'il' if gl > gr * 3 + .02 else 'ir' if gr > gl * 3 + .02 else None  # (both: leaves hanging from above = fill)
+                    # (Wii's 'il' tile: grass coming in from the right, rounded on its left; 'ir' the other way)
+                    inner = 'ir' if gl > gr * 3 + .02 else 'il' if gr > gl * 3 + .02 else None  # (both: leaves hanging from above = fill)
                 cells.append((r, c, f, np.clip(w * 1.3, 0, 1), inner))
     surf = {}
     for r, c in SLOPES:
@@ -202,18 +210,20 @@ def wii_roles(tsname):
 
 
 def cell24(roles, f, var):
-    """A 24 px Wii cell for NSMBU open sides f: each 12 px quarter from the tile whose role fits that quarter."""
+    """A 24 px Wii cell for NSMBU open sides f: each 12 px quarter from the tile whose role fits that quarter. A
+    side that is open owns its half and the opposite half too when that one is closed (a top cell is the whole top
+    tile, grass tips included; a one-block-high platform is the top tile's upper half over the bottom tile's lower)."""
     out = Image.new('RGBA', (24, 24), (0, 0, 0, 0))
     for qy in (0, 1):
-        v = f['T'] if qy == 0 else f['B']
+        v = ('t' if f['T'] else 'b' if f['B'] else None) if qy == 0 else ('b' if f['B'] else 't' if f['T'] else None)
         for qx in (0, 1):
-            h = f['L'] if qx == 0 else f['R']
+            h = ('l' if f['L'] else 'r' if f['R'] else None) if qx == 0 else ('r' if f['R'] else 'l' if f['L'] else None)
             if v and h:
-                role = ('t' if qy == 0 else 'b') + ('l' if qx == 0 else 'r')
+                role = v + h
             elif v:
-                role = 'top' if qy == 0 else 'bottom'
+                role = {'t': 'top', 'b': 'bottom'}[v]
             elif h:
-                role = 'left' if qx == 0 else 'right'
+                role = {'l': 'left', 'r': 'right'}[h]
             else:
                 role = 'fill'
             lst = roles[role]
@@ -236,6 +246,31 @@ def up_cell(c24):
     return _up24[key]
 
 
+_upctx = {}
+
+
+def up_ctx(c24, roles, f, var):
+    """24 px cell -> 64 px, upscaled inside a 3x3 block of what would be around it (the same cell left and right,
+    fill above / below a closed side, nothing past an open one), so that neighbouring cells join without a seam."""
+    key = (c24.tobytes(), f['T'], f['B'], f['L'], f['R'])
+    if key not in _upctx:
+        fill = roles['fill'][0].convert('RGBA')
+        m = Image.new('RGBA', (72, 72), (0, 0, 0, 0))
+        for dx in (0, 1, 2):
+            m.alpha_composite(c24.convert('RGBA'), (dx * 24, 24))
+            if not f['T']:
+                m.alpha_composite(fill, (dx * 24, 0))
+            if not f['B']:
+                m.alpha_composite(fill, (dx * 24, 48))
+        if f['L']:
+            m.paste((0, 0, 0, 0), (0, 0, 24, 72))
+        if f['R']:
+            m.paste((0, 0, 0, 0), (48, 0, 72, 72))
+        u = upscale.run(MODEL, m)  # 288 x 288
+        _upctx[key] = u.crop((96, 96, 192, 192)).resize((64, 64), Image.LANCZOS)
+    return _upctx[key]
+
+
 def convert_theme(theme, plan):
     tsname, layout, common = THEMES[theme]
     cells, surf, tips = plan
@@ -251,7 +286,8 @@ def convert_theme(theme, plan):
         if roles:
             # (the Wii way: a closed cell is fill, or one of the inner-corner tiles where NSMBU shows grass inside)
             # (closed cells are plain fill: NSMBU's grass inside them is its junctions, which Wii doesn't draw)
-            out.paste(up_cell(cell24(roles, f, c + r)), (c * 64, r * 64))
+            c24 = roles[inner][0] if inner and not any(f.values()) else cell24(roles, f, c + r)
+            out.paste(up_ctx(c24, roles, f, c + r), (c * 64, r * 64))
             continue
         else:
             top = np.asarray(wg.build_cell(p, dict(f, T=True))).astype(np.float32)
@@ -272,7 +308,8 @@ def convert_theme(theme, plan):
     out = pipes(out, tileset('Pa0_jyotyu'))
     for col, (cc, rr) in BLOCKS.items():
         cell = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
-        cell.paste(up32(cts.crop((cc * 32, rr * 32, cc * 32 + 32, rr * 32 + 32))).resize((64, 64), Image.LANCZOS), (0, 0))
+        t = up32(cts.crop((cc * 32, rr * 32, cc * 32 + 32, rr * 32 + 32)))
+        cell.paste(block_look(t) if col != 7 else t.resize((64, 64), Image.LANCZOS), (0, 0))
         out.paste(cell, (col * 64, 0))
     return src, out
 
@@ -302,13 +339,23 @@ def sheet(rows_imgs, path):
     S.resize((S.width // 2, S.height // 2), Image.LANCZOS).save(path)
 
 
+def block_look(c64):
+    """The look the user chose for Wii blocks (option 2, 2026-12-20): rounded corners, the full cell."""
+    from PIL import ImageDraw
+    c = c64.convert('RGBA').resize((64, 64), Image.LANCZOS)
+    m = Image.new('L', (64, 64), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, 0, 63, 63), 10, fill=255)
+    c.putalpha(Image.fromarray(np.minimum(np.asarray(c.split()[3]), np.asarray(m))))
+    return c
+
+
 def anime_frames(common):
     fs = arc_files(common)
     hat = wii_tex.tileset_image(fs['/BG_tex/hatena_anime.bin'], 32).convert('RGBA')
     blk = wii_tex.tileset_image(fs['/BG_tex/block_anime.bin'], 32).convert('RGBA')
-    H = [up32(hat.crop((0, k * 32, 32, k * 32 + 32))).resize((64, 64), Image.LANCZOS) for k in range(16)]
+    H = [block_look(up32(hat.crop((0, k * 32, 32, k * 32 + 32)))) for k in range(16)]
     nb = blk.height // 32
-    B = [up32(blk.crop((0, k * 32, 32, k * 32 + 32))).resize((64, 64), Image.LANCZOS) for k in range(nb)]
+    B = [block_look(up32(blk.crop((0, k * 32, 32, k * 32 + 32)))) for k in range(nb)]
     ts = tileset(common)
     coin = up32(ts.crop((30 * 32, 0, 31 * 32, 32))).resize((64, 64), Image.LANCZOS)
     a = np.asarray(coin)[..., 3] > 40; ys, xs = np.nonzero(a)

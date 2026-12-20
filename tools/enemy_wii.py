@@ -64,9 +64,14 @@ ENEMIES = {
 # NSMBU models drawn with another of the Wii model's textures (red Koopa, green Cheep Cheep...)
 TEXSWAP = {
     'WU_Enemy_nokonokoB': {'nokonoko.1': 'nokonoko.2', 'nokonoko_shell.1': 'nokonoko_shell.2'},
-    'WU_Enemy_pukupukuA': {'pukupuku.0': 'pukupuku.1'},  # (NSMBU's A is green, B red)
+    'WU_Enemy_pukupukuA': {'pukupuku.0': 'pukupuku.1'},
+    'WU_Item_kinoko1up': {'I_kinoko.0': 'I_kinoko.1'},  # (NSMBU's A is green, B red)
 }
 ENEMIES.update({
+    # (edit_out2 and flower2 / special2 carry the editor's badges (1UP, the small mushroom): left as NSMBU's)
+    'WU_Item_kinoko1up': ('I_kinoko', 0, {'out2': E('I_kinoko', 'wait2')}),
+    # (NSMB Wii has no Super Acorn: its part is the Penguin Suit in the Wii style)
+    'WU_Item_specialEX': ('I_penguin', 0, {'out2': E('I_penguin', 'wait2')}),
     'WU_Enemy_pukupukuA': ('pukupuku', -60, {'swim': E('pukupuku', 'swim', 72)}),
     'WU_Enemy_pukupukuB': ('pukupuku', -60, {'swim': E('pukupuku', 'swim', 72)}),
     'WU_Enemy_packun': ('pakkun', -30, {'dokan_attack': E('pakkun', 'dokan_attack')}),

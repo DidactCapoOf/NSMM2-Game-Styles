@@ -52,6 +52,8 @@
 
 #define PG_STYLE_NSMBU 3
 #define PG_FORM_FIRE 2
+#define PG_FORM_FLYING 13  // ("Invalid, Normal, Super, Fire, Propeller, Mant, Sippo, Mega, Neko, Builder, SuperBall,
+                           //   Link, Frog, Balloon, Flying, ...": the Super Acorn; the NSMB Wii style's Penguin Suit)
 
 // player states (index in the player's state machine, main+0x15e1358 registers them in this order)
 enum {
@@ -75,6 +77,7 @@ enum {
 typedef struct {
     uint64_t player;
     int sliding;           // 0 no, else the direction (+1 / -1)
+    int penguin;           // (this frame: the Penguin Suit is on)
     float target;          // the slide's speed (|px/frame|)
     uint32_t last_state, last_form, last_style;
     float last_vx;
@@ -170,6 +173,22 @@ static int pg_is_swim(uint32_t st) {
            st == ST_CROUCH_SWIM_JUMP;
 }
 
+// The NSMB Wii style is on (the estilos mod keeps "<game pid> <variant>" in mods-code\\estilos_estado.txt)
+#include <windows.h>
+static int pg_wii(void) {
+    static unsigned tick; static int v;
+    if (tick++ % 60 == 0) {
+        FILE *f = fopen("mods-code\\estilos_estado.txt", "r");
+        unsigned long pid = 0; int var = 0;
+        v = 0;
+        if (f) {
+            if (fscanf(f, "%lu %d", &pid, &var) == 2 && pid == GetCurrentProcessId()) v = var == 1;
+            fclose(f);
+        }
+    }
+    return v;
+}
+
 // One frame of one player, before the game's update. Exposed for the test harness.
 void penguin_step(uint64_t player) {
     if (!pg_loaded || (pg_ticks++ % 64 == 0 && pg_mtime() != pg_ini_mtime)) pg_load();  // (settings changed: again)
@@ -185,7 +204,9 @@ void penguin_step(uint64_t player) {
         PGLOG("[penguin] player %#llx style %u form %u state %u -> vx %.3f vy %.3f ground %d\n",
               (unsigned long long)player, style, form, st, vx, pg_getf(player + PG_VY), ground);
 
-    int penguin = style == PG_STYLE_NSMBU && form == PG_FORM_FIRE;
+    // (the Penguin Suit: the Super Acorn's form, in the NSMB Wii style)
+    int penguin = style == PG_STYLE_NSMBU && form == PG_FORM_FLYING && pg_wii();
+    p->penguin = penguin;
     if (!penguin) {
         p->sliding = 0;
     } else {
@@ -229,6 +250,31 @@ void penguin_step(uint64_t player) {
         }
     }
     p->last_state = st, p->last_form = form, p->last_style = style, p->last_vx = vx;
+}
+
+// ---- the Super Acorn's own moves are not the Penguin Suit's: the game's state changes into them are skipped
+// (main+0x8b9320 changeState(machine x0, state w1); the player's machine is player+0x3f0; states by
+// main+0x15e1358's names: 51 cState_Flying (the spin boost), 52 cState_FlyingSlowFall (gliding),
+// 53 cState_FlyingWallStick)
+#define CHANGE_STATE 0x70008b9320ull
+PG_EXPORT int mod_hook_list(uint64_t *out, int max) {
+    if (max < 1) return 0;
+    out[0] = CHANGE_STATE;
+    return 1;
+}
+PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
+    (void)sp;
+    if (addr != CHANGE_STATE) return 0;
+    uint64_t player = x[0] - 0x3f0;
+    uint32_t to = (uint32_t)x[1];
+    if (to < 51 || to > 53) return 0;
+    for (int i = 0; i < 4; i++)
+        if (pg_p[i].player == player && pg_p[i].penguin) {
+            static unsigned n;
+            if (n++ < 50) PGLOG("[penguin] the acorn's state %u skipped\n", to);
+            return 1;
+        }
+    return 0;
 }
 
 // ---- the mod host's entry points

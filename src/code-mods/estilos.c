@@ -25,12 +25,20 @@
 #define APPLY_FN 0x70018ca930ull  // (a style button: x0 the editor's menu, its [+0x48] the editor; style = id - 0x59)
 #define DIALOG_FN 0x70018dec90ull   // (the editor, while the "course will be reset" question is open: x0 the editor)
 #define SKINREQ_FN 0x7000e3efb0ull  // (the style's models are asked for: x0 the skin manager)
-static const uint64_t HOOKS[] = {0x70018c9280ull, 0x70018c9e30ull, APPLY_FN, FMT_FN, HEAP_FN, SETSTYLE_FN, DIALOG_FN,
-                                 SKINREQ_FN};
-static int applied;       // the variant the editor's style has now (0: the game's own style)
-static int pending = -1;  // the variant of the style change under way (-1 none)
-static int faked;         // 1 while the editor's current style is shown to it as 3D World's (4)
-static int want_reload;   // the next ask for the style's models must load them again (same skin, other variant)
+#define COMMIT_FN 0x70018de1d0ull  // (the editor reads its requests ([+0x2f0] bits) when idle: x0 the editor)
+#define W64(a, v) (*(volatile uint64_t *)(uintptr_t)(a) = (uint64_t)(v))
+#define HILITE_FN 0x70018caea0ull  // (style menu: puts the cursor on the current style's button)
+static const uint64_t HOOKS[] = {HILITE_FN, 0x70018c9280ull, 0x70018c9e30ull, APPLY_FN, FMT_FN, HEAP_FN, SETSTYLE_FN, DIALOG_FN,
+                                 COMMIT_FN};
+// Going to or from an extra style (NSMB Wii/DS, which are NSMBU inside) is done as two real style changes: first to
+// 3D World (the game asks "the course will be reset" and clears it, like for 3D World, and everything is unloaded),
+// then, by itself, from 3D World to the style asked for, with the variant's files in place (everything loads again).
+static int applied;          // the variant of the editor's style now (0: the game's own style)
+static int pending = -1;     // the variant of the style change under way (-1 none)
+static int via3d;            // 1: the change under way is the first step (to 3D World)
+static int final_style = -1, final_variant;  // the second step
+static int second_ready;     // the first step is done: the second can be asked for
+static int seen_commit;
 static DWORD spy_until;
 static FILE *lg;
 static int variant;              // 0 none, 1 Wii, 2 DS
@@ -236,11 +244,15 @@ static int put_over(const char *dst, const char *src, int zstd_pad) {
     if (dn <= 0) return 0;
     unsigned char *b = slurp(src, &sn);
     if (!b) { LOG("[estilos] swap: cannot read %s\n", src); return 0; }
-    if (sn != dn && !(zstd_pad && sn + 8 <= dn)) { LOG("[estilos] swap: %s is %ld bytes, %s %ld\n", src, sn, dst, dn); free(b); return 0; }
+    if (sn != dn && !(zstd_pad && sn + 8 <= dn) && !(zstd_pad == 2 && sn <= dn)) { LOG("[estilos] swap: %s is %ld bytes, %s %ld\n", src, sn, dst, dn); free(b); return 0; }
     FILE *f = fopen(dst, "r+b");
     if (!f) { LOG("[estilos] swap: cannot write %s (%lu)\n", dst, GetLastError()); free(b); return 0; }
     int ok = fwrite(b, 1, (size_t)sn, f) == (size_t)sn;
-    if (ok && sn < dn) {
+    if (ok && sn < dn && zstd_pad == 2) {  // (plain zeros after the data: a music stream's tail is not read)
+        static unsigned char z0[65536];
+        for (long left = dn - sn; ok && left > 0; left -= 65536)
+            ok = fwrite(z0, 1, (size_t)(left < 65536 ? left : 65536), f) == (size_t)(left < 65536 ? left : 65536);
+    } else if (ok && sn < dn) {
         unsigned char h[8] = {0x50, 0x2a, 0x4d, 0x18};
         uint32_t k = (uint32_t)(dn - sn - 8);
         memcpy(h + 4, &k, 4);
@@ -262,7 +274,240 @@ static void copy_new(const char *dst, const char *src) {  // (a missing file: ma
     free(b);
     LOG("[estilos] swap: %s created (used from the next start)\n", dst);
 }
+// ---- music (2026-12-20): each world's NSMB Wii music in place of NSMBU's, the same way. A stream file is read from
+// the disk while it plays, so its file (made at least as big as both versions: the rest is zeros) is rewritten; the
+// first 0.3 s of each one are also kept in the music bank CourseSceneBGM_WU.bars, loaded once at boot from
+// StaticHighFreqSound.pack and kept in memory: that copy is found in the game's memory and rewritten too (with
+// fuentes\CourseSceneBGM_WU_wii.bars or _orig.bars, the same size). fuentes\musica.txt: "<stream name> <size>".
+#define STREAM_DIR "Sound\\Resource\\Stream\\"
+static unsigned char *bars_mem;  // (the bank in the game's memory)
+static long bars_len;
+static unsigned char *find_bars(const unsigned char *sig, size_t n, long len) {
+    MEMORY_BASIC_INFORMATION mi;
+    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull; a += mi.RegionSize) {
+        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
+        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
+            continue;
+        const unsigned char *p = (const unsigned char *)mi.BaseAddress, *end = p + mi.RegionSize;
+        uint32_t m0; memcpy(&m0, sig, 4);
+        for (const unsigned char *q = p; q + len <= end; q += 4)  // (the bank sits 4-byte aligned at least)
+            if (*(const uint32_t *)q == m0 && !memcmp(q, sig, n)) return (unsigned char *)q;
+    }
+    return NULL;
+}
+static int made_after_start(const char *path) {  // (a file made since the game started is not in its file list yet)
+    WIN32_FILE_ATTRIBUTE_DATA fa; FILETIME c, e, k, u;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fa) || !GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 1;
+    return CompareFileTime(&fa.ftCreationTime, &c) > 0;
+}
+static void music_to(int v, const char *dir) {
+    char man[512], dst[512], src[512], line[256];
+    snprintf(man, sizeof man, "mods\\%s\\fuentes\\musica.txt", dir);
+    FILE *f = fopen(man, "r");
+    if (!f) return;
+    static const char *mk[] = {"Sound", "Sound\\Resource", "Sound\\Resource\\Stream"};
+    for (int i = 0; i < 3; i++) {
+        snprintf(dst, sizeof dst, "mods\\%s\\romfs\\%s", dir, mk[i]);
+        CreateDirectoryA(dst, NULL);
+    }
+    {   // (the bank first: still there? found?)
+        long ol = 0, wl = 0; char bp[512];
+        snprintf(bp, sizeof bp, "mods\\%s\\fuentes\\CourseSceneBGM_WU_orig.bars", dir);
+        unsigned char *ob = slurp(bp, &ol);
+        snprintf(bp, sizeof bp, "mods\\%s\\fuentes\\CourseSceneBGM_WU_wii.bars", dir);
+        unsigned char *wb = slurp(bp, &wl);
+        if (bars_mem && (!ob || !wb || ol != wl ||
+                         (memcmp(bars_mem, ob, (size_t)ol) && memcmp(bars_mem, wb, (size_t)ol))))
+            bars_mem = NULL;
+        if (!bars_mem && ob && ol > 0x100) {
+            bars_mem = find_bars(ob, 0x100, ol);
+            if (bars_mem && memcmp(bars_mem, ob, (size_t)ol)) bars_mem = NULL;
+            if (!bars_mem && wb && wl == ol) {
+                bars_mem = find_bars(wb, 0x100, wl);
+                if (bars_mem && memcmp(bars_mem, wb, (size_t)wl)) bars_mem = NULL;
+            }
+            bars_len = ol;
+        }
+        free(ob), free(wb);
+    }
+    if (v && !bars_mem) {
+        if (!bars_mem) { LOG("[estilos] music: the bank is not in memory yet, NSMBU's music kept\n"); v = 0; }
+    }
+    int n = 0, want = 0, fresh = 0;
+    while (fgets(line, sizeof line, f)) {
+        char name[160]; long size = 0;
+        if (sscanf(line, "%159s %ld", name, &size) != 2) continue;
+        snprintf(dst, sizeof dst, "mods\\%s\\romfs\\" STREAM_DIR "%s.bwav", dir, name);
+        if (v) snprintf(src, sizeof src, "mods\\%s\\fuentes\\Stream\\%s.bwav", dir, name);
+        else snprintf(src, sizeof src, ORIG STREAM_DIR "%s.bwav", name);
+        if (fsize(dst) < 0) {  // (made for the next start: NSMBU's stream and zeros up to the size)
+            char org[512]; long on = 0;
+            snprintf(org, sizeof org, ORIG STREAM_DIR "%s.bwav", name);
+            unsigned char *b = slurp(org, &on);
+            FILE *o = b ? fopen(dst, "wb") : NULL;
+            if (o) {
+                fwrite(b, 1, (size_t)on, o);
+                static unsigned char z1[65536];
+                for (long left = size - on; left > 0; left -= 65536) fwrite(z1, 1, (size_t)(left < 65536 ? left : 65536), o);
+                fclose(o);
+            }
+            free(b);
+            fresh++;
+            continue;
+        }
+        if (made_after_start(dst)) { fresh++; continue; }
+        want++, n += put_over(dst, src, 2);
+    }
+    fclose(f);
+    // the bank in memory
+    long ol = 0, wl = 0;
+    snprintf(src, sizeof src, "mods\\%s\\fuentes\\CourseSceneBGM_WU_orig.bars", dir);
+    unsigned char *ob = slurp(src, &ol);
+    snprintf(src, sizeof src, "mods\\%s\\fuentes\\CourseSceneBGM_WU_wii.bars", dir);
+    unsigned char *wb = slurp(src, &wl);
+    if (fresh) LOG("[estilos] music: %d stream files made now, they count from the next start\n", fresh);
+    if (ob && wb && ol == wl && ol > 0x100 && !fresh && n == want) {
+        if (bars_mem && memcmp(bars_mem, ob, (size_t)bars_len) && memcmp(bars_mem, wb, (size_t)bars_len)) {
+            LOG("[estilos] music bank: the copy found is no longer there\n");  // (see the textures)
+            bars_mem = NULL;
+        }
+        if (bars_mem) memcpy(bars_mem, v ? wb : ob, (size_t)bars_len);
+    }
+    free(ob), free(wb);
+    LOG("[estilos] music of %s written (%d of %d)\n", v ? "NSMB Wii" : "NSMBU", n, want);
+}
+
+
+// ---- textures loaded once at boot (palette icons, the style logo: StaticModel.pack): fuentes\texturas.bin (tools/
+// texpatch.py) holds their NSMBU and NSMB Wii bytes; they are found in the game's memory by a unique anchor and the
+// look of the variant is written over them (the recomp uploads textures again when their memory changes).
+typedef struct { uint8_t *o, *n; uint32_t len, aoff, alen; uint8_t *at[4]; int nat; } TexPatch;
+static TexPatch tp[512];
+static int ntp = -1;
+static uint8_t *tp_file;
+static void tex_load(const char *dir) {
+    char path[512]; long sz = 0;
+    snprintf(path, sizeof path, "mods\\%s\\fuentes\\texturas.bin", dir);
+    tp_file = slurp(path, &sz);
+    ntp = 0;
+    if (!tp_file || sz < 8 || memcmp(tp_file, "WTEX", 4)) return;
+    uint32_t cnt; memcpy(&cnt, tp_file + 4, 4);
+    long o = 8;
+    for (uint32_t i = 0; i < cnt && ntp < 512 && o + 12 <= sz; i++) {
+        TexPatch *t = &tp[ntp];
+        memcpy(&t->len, tp_file + o, 4), memcpy(&t->aoff, tp_file + o + 4, 4), memcpy(&t->alen, tp_file + o + 8, 4);
+        o += 12;
+        if (o + 2 * (long)t->len > sz || t->aoff + t->alen > t->len || t->alen < 8) break;
+        t->o = tp_file + o, t->n = tp_file + o + t->len, t->nat = 0;
+        o += 2 * t->len;
+        ntp++;
+    }
+}
+static void tex_find(void) {
+    static int16_t head[65536]; static int16_t next[512];
+    memset(head, -1, sizeof head);
+    for (int i = 0; i < ntp; i++) {
+        uint64_t k; memcpy(&k, tp[i].o + tp[i].aoff, 8);
+        uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
+        next[i] = head[h], head[h] = (int16_t)i;
+    }
+    MEMORY_BASIC_INFORMATION mi;
+    int found = 0;
+    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull; a += mi.RegionSize) {
+        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
+        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
+            continue;
+        uint8_t *p = (uint8_t *)mi.BaseAddress, *end = p + mi.RegionSize;
+        for (uint8_t *q = p; q + 64 <= end; q += 16) {
+            uint64_t k = *(const uint64_t *)q;
+            uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
+            for (int i = head[h]; i >= 0; i = next[i]) {
+                TexPatch *t = &tp[i];
+                uint8_t *base = q - t->aoff;
+                if (base < p || base + t->len > end || t->nat >= 4) continue;
+                if (memcmp(q, t->o + t->aoff, t->alen) && memcmp(q, t->n + t->aoff, t->alen)) continue;
+                if (memcmp(base, t->o, t->len) && memcmp(base, t->n, t->len)) continue;
+                t->at[t->nat++] = base, found++;
+            }
+        }
+    }
+    LOG("[estilos] textures: %d of %d found in memory\n", found, ntp);
+}
+static void tex_to(int v, const char *dir) {
+    if (ntp < 0) tex_load(dir);
+    if (!ntp) return;
+    static int searched;  // (searched again at each change until all are found: at boot they are not loaded yet)
+    if (!searched) {
+        for (int i = 0; i < ntp; i++) tp[i].nat = 0;
+        tex_find();
+        searched = 1;
+        for (int i = 0; i < ntp; i++) if (!tp[i].nat) searched = 0;
+    }
+    // (a copy found earlier may have been a loading buffer the game has freed since: memory that no longer holds
+    // exactly one of the two looks is not ours any more, and writing there broke the game's heap (crash 2026-12-20))
+    int n = 0, gone = 0;
+    for (int i = 0; i < ntp; i++)
+        for (int k = 0; k < tp[i].nat; k++) {
+            uint8_t *a = tp[i].at[k];
+            if (memcmp(a, tp[i].o, tp[i].len) && memcmp(a, tp[i].n, tp[i].len)) {
+                tp[i].at[k--] = tp[i].at[--tp[i].nat], gone++, searched = 0;
+                continue;
+            }
+            memcpy(a, v ? tp[i].n : tp[i].o, tp[i].len), n++;
+        }
+    if (gone) LOG("[estilos] textures: %d copies no longer there, left alone\n", gone);
+    LOG("[estilos] textures of %s written (%d)\n", v ? "NSMB Wii" : "NSMBU", n);
+}
+
 static int swapped = -1;  // what the files hold now (-1 unknown)
+// the variant the mod's files hold now (so a start of the game in NSMBU writes nothing when they are NSMBU's)
+static int mark_read(const char *dir) {
+    char p[512]; int v = -1;
+    snprintf(p, sizeof p, "mods\\%s\\fuentes\\actual.txt", dir);
+    FILE *f = fopen(p, "r");
+    if (f) { if (fscanf(f, "%d", &v) != 1) v = -1; fclose(f); }
+    return v;
+}
+static void mark_write(const char *dir, int v) {
+    char p[512];
+    snprintf(p, sizeof p, "mods\\%s\\fuentes\\actual.txt", dir);
+    FILE *f = fopen(p, "w");
+    if (f) fprintf(f, "%d\n", v), fclose(f);
+}
+static CRITICAL_SECTION bg_cs;
+static volatile LONG bg_want = -1, bg_running;
+static const char *bg_dir;
+static DWORD WINAPI bg_main(LPVOID unused) {
+    (void)unused;
+    for (;;) {
+        LONG v = InterlockedExchange(&bg_want, -1);
+        if (v < 0) break;
+        EnterCriticalSection(&bg_cs);
+        music_to((int)v, bg_dir);
+        tex_to((int)v, bg_dir);
+        LeaveCriticalSection(&bg_cs);
+    }
+    InterlockedExchange(&bg_running, 0);
+    if (bg_want >= 0 && !InterlockedExchange(&bg_running, 1)) {  // (asked again while it was ending)
+        HANDLE h = CreateThread(NULL, 0, bg_main, NULL, 0, NULL);
+        if (h) CloseHandle(h); else InterlockedExchange(&bg_running, 0);
+    }
+    return 0;
+}
+static void bg_start(int v, const char *dir) {
+    static int init;
+    if (!init) InitializeCriticalSection(&bg_cs), init = 1;
+    bg_dir = dir;
+    InterlockedExchange(&bg_want, v);
+    if (!InterlockedExchange(&bg_running, 1)) {
+        HANDLE h = CreateThread(NULL, 0, bg_main, NULL, 0, NULL);
+        if (h) { SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(h); }
+        else InterlockedExchange(&bg_running, 0);
+    }
+}
+
 static void swap_to(int v) {
     if (v == swapped) return;
     char dst[512], src[512];
@@ -284,12 +529,24 @@ static void swap_to(int v) {
             }
             want++, n += put_over(dst, src, 1);
         }
+    static const char *const ANIME[3] = {"Normal", "Dark", "Yogan"};  // (blocks and coins: ? block, brick...)
+    for (int k = 0; k < 3; k++) {
+        snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_FieldAnime_%s.pack", dir, ANIME[k]);
+        snprintf(src, sizeof src, "mods\\%s\\fuentes\\WU_FieldAnime_%s.pack", dir, ANIME[k]);
+        if (!v || fsize(src) < 0) snprintf(src, sizeof src, ORIG "Pack\\WU_FieldAnime_%s.pack", ANIME[k]);
+        if (fsize(dst) < 0) continue;
+        want++, n += put_over(dst, src, 0);
+    }
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
     if (v) snprintf(src, sizeof src, "mods\\%s\\fuentes\\WU_Model.pack", dir);
     else snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
     if (v && fsize(src) < 0) snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
     want++, n += put_over(dst, src, 0);
+    // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
+    // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
+    bg_start(v, dir);
     swapped = v;
+    mark_write(dir, v);
     LOG("[estilos] swap: files of %s written (%d of %d)\n", v == 1 ? "NSMB Wii" : v == 2 ? "NSMB DS" : "NSMBU", n, want);
 }
 
@@ -299,33 +556,65 @@ __declspec(dllexport) int mod_hook_list(uint64_t *out, int max) {
     return n;
 }
 
+// (the variant in use survives a reload of this mod while the game runs: kept in a file with the game's process id)
+#define STATE_FILE "mods-code\\estilos_estado.txt"
+static void save_state(void) {
+    FILE *f = fopen(STATE_FILE, "w");
+    if (f) fprintf(f, "%lu %d\n", GetCurrentProcessId(), applied), fclose(f);
+}
 __declspec(dllexport) void mod_init(void) {
     LOG("[estilos] loaded\n");
+    FILE *f = fopen(STATE_FILE, "r");
+    unsigned long pid = 0; int v = 0;
+    if (f) {
+        if (fscanf(f, "%lu %d", &pid, &v) == 2 && pid == GetCurrentProcessId() && v >= 0 && v <= 2) {
+            applied = variant = v;
+            LOG("[estilos] reloaded while the game runs: variant %d kept\n", v);
+        }
+        fclose(f);
+    }
+    if (mark_read(VAR_DIR[variant ? variant : 1]) == variant && !variant) {
+        swapped = variant;  // (the files are NSMBU's already: nothing to do at the start)
+        LOG("[estilos] files are NSMBU's already\n");
+        return;
+    }
     swap_to(variant);
 }
 
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
-    if (addr == SETSTYLE_FN) {  // the editor's style change is done (w1 the new style): the variant's files go in
-        int st = (int)x[1], v = st == 3 && pending > 0 ? pending : 0;
+    if (addr == SETSTYLE_FN) {  // a style change is done (w1 the new style)
+        int st = (int)x[1];
+        if (via3d && st == 4) {  // (the first step: the second one is asked for when the editor is ready)
+            LOG("[estilos] step 1 done (3D World): next %d variant %d\n", final_style, final_variant);
+            swap_to(0);
+            applied = 0, via3d = 0, second_ready = 1;
+            save_state();
+            return 0;
+        }
+        int v = st == 3 && pending > 0 ? pending : 0;
         LOG("[estilos] style %d set (variant %d)\n", st, v);
         swap_to(v);
         applied = variant = v;
-        pending = -1, faked = 0;
+        save_state();
+        pending = -1;
         return 0;
     }
-    if (addr == SKINREQ_FN) {
-        if (want_reload) {  // (NSMBU <-> Wii: the same skin, so the game would keep the loaded models)
-            W32(x[0] + 0x54, 0xffffffffu);
-            uint64_t o = R64(0x7002c57098ull);
-            if (guest_ptr(o)) W32(o + 0x460, 0xffffffffu);
-            want_reload = 0;
-            LOG("[estilos] the style's models will be loaded again\n");
-        }
+    if (addr == COMMIT_FN) {
+        if (!seen_commit) { seen_commit = 1; LOG("[estilos] editor style steps hooked\n"); }
+        if (!second_ready || !guest_ptr(x[0])) return 0;
+        // (set right before the editor reads its requests: set earlier, the end of step 1 dropped it)
+        if (R32(x[0] + 0x16c4) != 4 || ++second_ready < 10) return 0;
+        second_ready = 0;
+        pending = final_variant;
+        swap_to(final_style == 3 ? final_variant : 0);  // (before the game loads the style's files)
+        W32(x[0] + 0x16c8, (uint32_t)final_style);
+        W64(x[0] + 0x2f0, R64(x[0] + 0x2f0) | 0x10000);
+        LOG("[estilos] step 2 asked: style %d variant %d\n", final_style, final_variant);
         return 0;
     }
-    if (addr == DIALOG_FN) {  // "No" to the question: the editor's real style comes back
-        if (!faked || !guest_ptr(x[0]) || R32(x[0] + 0x2e0) != 1) return 0;
+    if (addr == DIALOG_FN) {  // "No" to the question of the first step: nothing changes
+        if (!via3d || !guest_ptr(x[0]) || R32(x[0] + 0x2e0) != 1) return 0;
         uint64_t g = R64(0x7002c52c20ull);
         if (!guest_ptr(g)) return 0;
         int n = (int)R32(g + 0x718), five = 0, eight = 0;
@@ -337,8 +626,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             five |= id == 5, eight |= id == 8;
         }
         if (five && !eight) {
-            W32(x[0] + 0x16c4, 3);
-            faked = 0, pending = -1, want_reload = 0, variant = applied;
+            via3d = 0, final_style = -1, pending = -1, variant = applied;
             LOG("[estilos] style change cancelled\n");
         }
         return 0;
@@ -378,6 +666,26 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             LOG("[estilos] (as is) %s  %s\n", (const char *)(uintptr_t)x[1], (const char *)(uintptr_t)x[2]);
         return 0;
     }
+    if (addr == HILITE_FN) {
+        uint64_t m = x[0];
+        if (!guest_ptr(m)) return 0;
+        uint32_t n = R32(m + 0x2a0);
+        uint64_t a = R64(m + 0x2a8);
+        static int dumped;
+        if (dumped++ < 6 && guest_ptr(a) && n <= 8)
+            for (uint32_t i = 0; i < n; i++) {
+                uint64_t t = R64(a + 8 * i), b = guest_ptr(R64(m + 0x2b8)) ? R64(R64(m + 0x2b8) + 8 * i) : 0;
+                LOG("[estilos] cursor target %u: %#llx  h %016llx %08x %08x | button %#llx\n", i, (unsigned long long)t,
+                    guest_ptr(t) ? (unsigned long long)R64(t + 8) : 0ull, guest_ptr(t) ? R32(t + 0x10) : 0,
+                    guest_ptr(t) ? R32(t + 0x18) : 0, (unsigned long long)b);
+            }
+        if (dumped < 7) LOG("[estilos] cursor to current style (variant %d), wii pane %#llx ds %#llx\n", variant,
+                            (unsigned long long)pane_wii, (unsigned long long)pane_ds);
+        // (NSMB Wii/DS are NSMBU for the game: its mark would go on the NSMBU button. The Wii and DS buttons have no
+        // object of the game's own a mark can point at, so with them no button is marked)
+        if (applied && guest_ptr(R64(m + 0x48)) && R32(R64(m + 0x48) + 0x16c4) == 3) return 1;
+        return 0;
+    }
     uint64_t ev = x[1];
     if (!guest_ptr(ev)) return 0;
     if (addr == APPLY_FN) {
@@ -399,17 +707,16 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         uint64_t ed = R64(x[0] + 0x48);
         if (id2 >= 0x59 && id2 <= 0x5d || id2 == 0xffffffffu)
             LOG("[estilos] apply id %#x cur %d variant %d applied %d\n", id2, guest_ptr(ed) ? (int)R32(ed + 0x16c4) : -9, variant, applied);
-        // An extra style (NSMB Wii/DS) is NSMBU (3) inside. Going to or from one, the editor is shown 3D World (4)
-        // as its current style: it asks "the course will be reset" like for 3D World (different mechanics), clears the
-        // course on Yes, and does a real style change (the models are loaded again: want_reload). The variant's files
-        // go in when the change is done (SETSTYLE_FN); No puts the real style back (DIALOG_FN).
         if (id2 >= 0x59 && id2 <= 0x5d) {
             int target = id2 == NSMBU_BTN ? variant : 0;
-            pending = target;
-            if (target != applied && id2 != 0x5d && guest_ptr(ed) && R32(ed + 0x16c4) == 3) {
-                W32(ed + 0x16c4, 4);
-                faked = 1, want_reload = 1;
-                LOG("[estilos] style change %d -> %d: asked like 3D World's\n", applied, target);
+            uint32_t cur = guest_ptr(ed) ? R32(ed + 0x16c4) : 0;
+            pending = target, via3d = 0, second_ready = 0;
+            if (target != applied && id2 != 0x5d && cur != 4) {
+                // first step: a real change to 3D World (question, course cleared); the second step comes after
+                final_style = (int)id2 - 0x59, final_variant = target, via3d = 1;
+                W32(ev + 0x10, 0x5d);
+                LOG("[estilos] style change %d (variant %d) -> %d (variant %d): through 3D World\n", (int)cur, applied,
+                    final_style, target);
             }
         }
         return 0;
@@ -417,13 +724,20 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     uint32_t id = R32(ev + 0x10);
     if (id == 0xffffffffu) {
         int v = which_pane(R64(ev + 0x08));
-        if (v) {
+        if (v) {  // (spy: what tells a press in the open menu from a tap where the closed menu's button was)
+            const uint32_t *e = (const uint32_t *)(uintptr_t)ev;
+            uint64_t pn = R64(ev + 0x08);
+            LOG("[estilos] %s event at main+%#llx: ev %08x %08x %08x %08x %08x %08x %08x %08x | pane+0x50.. %016llx %016llx\n",
+                v == 1 ? "Wii" : "DS", (unsigned long long)(addr - 0x7000000000ull), e[0], e[1], e[2], e[3], e[4], e[5], e[6],
+                e[7], (unsigned long long)R64(pn + 0x50), (unsigned long long)R64(pn + 0x58));
             W32(ev + 0x10, NSMBU_BTN);
             if (variant != v) LOG("[estilos] %s chosen (as NSMBU) at main+%#llx\n", v == 1 ? "NSMB Wii" : "NSMB DS",
                                   (unsigned long long)(addr - 0x7000000000ull));
             variant = v;
         }
     } else if (id >= 0x59 && id <= 0x5d && R32(ev + 0x14) == 5) {  // (a normal style button, its first event)
+        static int seen_btn;
+        if (seen_btn++ < 6) LOG("[estilos] style button %#x event: ev+8 %#llx\n", id, (unsigned long long)R64(ev + 8));
         if (variant) LOG("[estilos] a normal style button (%#x): variant off\n", id);
         variant = 0;
     }
