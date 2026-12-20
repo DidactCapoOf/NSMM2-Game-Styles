@@ -39,7 +39,7 @@ ENEMIES = {
     'WU_Enemy_jugem': ('jugem', -30, {'wait': E('jugem', 'wait'), 'throw': E('jugem', 'throw'),
                                        'throwR': E('jugem', 'throw'), 'dead': E('jugem', 'dead')}),
     'WU_Enemy_jugem_cloud': ('jugem', -30, {'cloud': E('cloud', 'cloud_wait')}),
-#   'WU_Enemy_packun': ('pakkun', -30, {'dokan_attack': E('pakkun', 'dokan_attack')}),
+#   'WU_Enemy_packun': ('pakkun', -30, {'dokan_attack': E('pakkun', 'attack')}),  # (dokan_attack: head squashed)
 #   'WU_Enemy_packunblack': ('pakkun_black', -30, {'attack': E('pakkun_black', 'attack')}),
     'WU_Enemy_bros': ('bros', -35, {'walk': E('bros', 'walk'), 'throw': E('bros', 'throw'),
                                      'throw_held': E('bros', 'throw'), 'jump_st': E('bros', 'jump_st'),
@@ -59,6 +59,26 @@ ENEMIES = {
     'WU_Item_star': ('I_star', 0, {'wait2': E('I_star', 'wait2')}),
     'WU_Item_special': ('I_propeller', 0, {'I_propeller': E('I_propeller_model', 'wait2')}),
 }
+
+
+# NSMBU models drawn with another of the Wii model's textures (red Koopa, green Cheep Cheep...)
+TEXSWAP = {
+    'WU_Enemy_nokonokoB': {'nokonoko.1': 'nokonoko.2', 'nokonoko_shell.1': 'nokonoko_shell.2'},
+    'WU_Enemy_pukupukuA': {'pukupuku.0': 'pukupuku.1'},  # (NSMBU's A is green, B red)
+}
+ENEMIES.update({
+    'WU_Enemy_pukupukuA': ('pukupuku', -60, {'swim': E('pukupuku', 'swim', 72)}),
+    'WU_Enemy_pukupukuB': ('pukupuku', -60, {'swim': E('pukupuku', 'swim', 72)}),
+    'WU_Enemy_packun': ('pakkun', -30, {'dokan_attack': E('pakkun', 'dokan_attack')}),
+    'WU_Enemy_packunblack': ('pakkun_black', -30, {'attack': E('pakkun_black', 'attack')}),
+    'WU_Enemy_wingcommon': ('wing', -35, {'wing_pata': E('wing', 'wing_pata')}),
+    'WU_Enemy_dossun': ('dossun', 0, {'dossun_close_edited': E('dossun'), 'dossun_look_edited': E('dossun'),
+                                      'dossun_open_edited': E('dossun')}),
+    'WU_Enemy_bubble': ('bubble', -30, {'bubble': E('bubble')}),
+    'WU_Enemy_nokonokoB': ('nokonokoA', -35, {'walkA': E('nokonokoA', 'walkA'), 'flyA': E('nokonokoA', 'flyA'),
+                                               'revival': E('nokonoko_shell', 'revival_shell'),
+                                               'Yrot_nokonokoA_shell': E('nokonoko_shell', None, None, True)}),
+})
 
 
 def load_wii(arc, model=None):
@@ -98,6 +118,8 @@ def bbox(alpha, th=0.5):
 def convert(name):
     arc, yaw, amap = ENEMIES[name]
     models, tex, anims = load_wii(arc)
+    for a, b in TEXSWAP.get(name, {}).items():  # (colour variants: the Wii model's other texture)
+        tex[a] = tex[b]
     pack = sarc(open(GAME + 'Pack/WU_Model.pack', 'rb').read())
     zs = pack[f'Model/{name}.Nin_NX_NVN.zs']
     raw = zstandard.ZstdDecompressor().decompress(zs, max_output_size=1 << 28)
@@ -122,11 +144,15 @@ def convert(name):
         keys = sorted(frames)
         span = (keys[-1] + (keys[1] - keys[0] if len(keys) > 1 else 1))
         # NSMBU framing of this animation (union of its albedo frames)
-        boxes = []
-        for k in keys:
-            im, t = bntx_any.decode(bytes(b), frames[k]['Alb'])
-            boxes.append(bbox(im[..., 3] / 255))
         W, H = infos[frames[keys[0]]['Alb']]['w'], infos[frames[keys[0]]['Alb']]['h']
+        boxes = []
+        for k in keys:  # (frames can be bigger than the first, e.g. twice: their boxes are brought to its size)
+            im, t = bntx_any.decode(bytes(b), frames[k]['Alb'])
+            bx = bbox(im[..., 3] / 255)
+            if bx is None:
+                continue
+            fw, fh = im.shape[1] / W, im.shape[0] / H
+            boxes.append((bx[0] / fw, bx[1] / fw, bx[2] / fh, bx[3] / fh))
         ux0 = min(x[0] for x in boxes); ux1 = max(x[1] for x in boxes)
         uy0 = min(x[2] for x in boxes); uy1 = max(x[3] for x in boxes)
         # ours: bounds of the posed model over the same frames, in the camera's plane
@@ -152,7 +178,7 @@ def convert(name):
         for k in keys:
             vk = view_of(k)
             Wk, Hk = infos[frames[k]['Alb']]['w'], infos[frames[k]['Alb']]['h']  # (frames can differ in size)
-            rgba, nrm = render_frame(m, tex, anim, fr_of(k), vk, Wk, Hk, vk.T @ center_view, scale)
+            rgba, nrm = render_frame(m, tex, anim, fr_of(k), vk, Wk, Hk, vk.T @ center_view, scale * Wk / W)
             alb, nv = down(rgba, nrm, Wk, Hk)
             al8 = (np.clip(alb, 0, 1) * 255 + .5).astype(np.uint8)
             # (premultiplied-looking edges like NSMBU's: colour kept under transparent pixels)

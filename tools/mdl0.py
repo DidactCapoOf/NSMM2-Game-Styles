@@ -255,11 +255,25 @@ class Model:
     def pose(self, local=None):
         """World matrices of the bones; local: {bone index: 4x4 local matrix} (default: the bind pose)."""
         W = [None] * len(self.bones)
+        ssc = getattr(local, 'ssc', ())
+        def loc(i):
+            b = self.bones[i]
+            return local[i] if local and i in local else srt(b['s'], b['r'], b['t'])
         def get(i):
             if W[i] is None:
                 b = self.bones[i]
-                L = local[i] if local and i in local else srt(b['s'], b['r'], b['t'])
-                W[i] = (get(b['parent']) @ L) if b['parent'] >= 0 else L
+                L = loc(i)
+                if b['parent'] < 0:
+                    W[i] = L
+                elif i in ssc:
+                    # segment scale compensate: the parent's scale moves this bone (translation) but does not
+                    # scale or turn it (W = parent @ T @ S_parent^-1 @ R S)
+                    sp = np.linalg.norm(loc(b['parent'])[:3, :3], axis=0)
+                    T = np.eye(4); T[:3, 3] = L[:3, 3]
+                    RS = np.eye(4); RS[:3, :3] = L[:3, :3]
+                    W[i] = get(b['parent']) @ T @ np.diag([1 / max(v, 1e-6) for v in sp] + [1.0]) @ RS
+                else:
+                    W[i] = get(b['parent']) @ L
             return W[i]
         for i in range(len(self.bones)):
             get(i)
@@ -361,6 +375,12 @@ def _track(d, o, fmt, nframes):
     return lambda f: 0.0
 
 
+class _Local(dict):
+    def __init__(self):
+        super().__init__()
+        self.ssc = set()
+
+
 class Chr0:
     def __init__(self, d, o):
         self.d = d
@@ -398,7 +418,7 @@ class Chr0:
             self.nodes[name] = (code, tr)
 
     def local(self, model, f):
-        out = {}
+        out = _Local()
         for name, (code, tr) in self.nodes.items():
             i = model.bone_by_name.get(name)
             if i is None:
@@ -408,4 +428,6 @@ class Chr0:
             r = [tr[k](f) if k in tr else (0.0 if code & (1 << 5) else b['r'][j]) for j, k in enumerate(('rx', 'ry', 'rz'))]
             t = [tr[k](f) if k in tr else (0.0 if code & (1 << 6) else b['t'][j]) for j, k in enumerate(('tx', 'ty', 'tz'))]
             out[i] = srt(s, r, t)
+            if code & (1 << 10):  # (ScaleCompensateApply)
+                out.ssc.add(i)
         return out
