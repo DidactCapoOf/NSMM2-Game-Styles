@@ -9,7 +9,7 @@ import bfres_nx, bntx_any
 from sarc import sarc, sarc_rebuild
 import dv_wii as D
 
-def build(theme, dist, cols=7, dists=None):
+def build(theme, dist, cols=7, dists=None, colours=None):
     raw = zstandard.ZstdDecompressor().decompress(open(D.GAME + f'WU_DV_{theme}.Nin_NX_NVN.zs', 'rb').read(), max_output_size=1 << 28)
     files = sarc(raw); B = bfres_nx.Bfres(files['output.bfres']); b = B.b
     mo = B.models()[f'WU_DV_{theme}']; shapes = B.shapes(mo); marr = B.q(mo + 0x38)
@@ -41,7 +41,8 @@ def build(theme, dist, cols=7, dists=None):
         z = D.CAM_Z - dist
         P = np.array([[x0, y1, z], [x1, y1, z], [x0, y0, z], [x1, y0, z]])
         U = np.array([[0, 0], [1, 0], [0, 1], [1, 1.0]])
-        B.write_shape(sh, {'_p0': P, '_n0': np.tile([0, 0, 1.0], (4, 1)), '_c0': np.ones((4, 4)), '_u0': U}, [0, 2, 1, 1, 2, 3])
+        col = np.tile(colours[i % len(colours)], (4, 1)) if colours is not None else np.ones((4, 4))
+        B.write_shape(sh, {'_p0': P, '_n0': np.tile([0, 0, 1.0], (4, 1)), '_c0': col, '_u0': U}, [0, 2, 1, 1, 2, 3])
         print(f'{i:02d} {nm} ({tn})')
     b[bo:bo + bs] = t
     files['output.bfres'] = bytes(b)
