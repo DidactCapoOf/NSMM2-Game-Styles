@@ -30,7 +30,7 @@ TILES = (-720.0, 0.0, 720.0)           # (the Wii background repeats every 720 u
 
 
 def depth(z):
-    t = (Z_FRONT - z) / (Z_FRONT - Z_BACK)
+    t = np.clip((Z_FRONT - z) / max(Z_FRONT - Z_BACK, 1.0), 0, 1)
     return D_NEAR + t * (D_FAR - D_NEAR)
 
 
@@ -142,9 +142,13 @@ def build(theme, ids, plan):
         n = len(P)
         B.write_shape(sh, {'_p0': P, '_n0': np.tile([0, 0, 1.0], (n, 1)), '_c0': C, '_u0': U}, inv.reshape(-1))
         used.add(host); log.append(f'{wname} -> {host} ({n} vertices, {len(inv)} indices, {W}x{H})')
+    have_sky = 'sky' in plan
     for name, sh in shapes.items():
         if name in used:
             continue
+        # (no Wii sky: NSMBU's backdrop (black, wallpaper) stays, so the Wii layers are not on the empty clear colour)
+        if not have_sky and any(k in name.lower() for k in ('back', 'sky', 'sora', 'bgwall', 'kabegami')):
+            log.append(f'{name}: kept (backdrop)'); continue
         z = np.zeros((3, 3)); z[:, 2] = -1e5
         B.write_shape(sh, {'_p0': z, '_n0': np.tile([0, 0, 1.0], (3, 1)), '_c0': np.zeros((3, 4)),
                            '_u0': np.zeros((3, 2))}, [0, 1, 2])
@@ -174,7 +178,82 @@ PLAIN = {
     ('B_nohara_yama_R_boke', 'B_nohara_yama_Y_boke', 'B_nohara_yama_G_boke'): ('kusa2__mt_hal1', T1),
 }
 
+def auto_plan(theme, ids):
+    """A plan for any theme: each Wii texture (largest first) in the smallest host shape it fits in (a see-through
+    texture only in a host whose format has alpha); the near layers repeated 3 times when they fit, else fewer."""
+    global Z_FRONT, Z_BACK
+    raw = zstandard.ZstdDecompressor().decompress(open(GAME + f'WU_DV_{theme}.Nin_NX_NVN.zs', 'rb').read(),
+                                                  max_output_size=1 << 28)
+    B = bfres_nx.Bfres(sarc(raw)['output.bfres'])
+    mo = B.models()[f'WU_DV_{theme}']
+    b = B.b
+    marr = B.q(mo + 0x38)
+    bo = b.find(b'BNTX'); bs = struct.unpack_from('<I', b, bo + 0x1C)[0]
+    t = bytes(b[bo:bo + bs])
+    nt = struct.unpack_from('<I', t, 0x24)[0]
+    tinfo = {bntx_any.info(t, i)['name']: bntx_any.info(t, i) for i in range(nt)}
+    hosts = []
+    for name, sh in B.shapes(mo).items():
+        f0, mi, bone = struct.unpack_from('<3H', b, sh + 0x50)
+        if bone:  # (fixed to a moving bone: left out)
+            continue
+        fv = B.fvtx(sh); me = B.mesh(sh)
+        if '_p0' not in fv['attrs'] or '_u0' not in fv['attrs']:
+            continue
+        tn = B.name(B.q(B.q(marr + 0xA8 * mi + 0x30)))
+        ti = tinfo[tn]
+        hosts.append(dict(name=name, v=fv['sizes'][0] // fv['strides'][0],
+                          i=struct.unpack_from('<I', b, me['size_info'])[0] // 2,
+                          alpha=(ti['fmt'] >> 8) in (0x1c, 0x20, 0x0b), px=ti['w'] * ti['h'], tex=tn))
+    layers, wtex = wii_layers(ids)
+    zs = np.concatenate([L[1].reshape(-1, 3)[:, 2] for L in layers])
+    Z_FRONT, Z_BACK = float(zs.max()), float(zs.min())
+    need = {}
+    for name, p, u, c in layers:
+        k = np.round(np.hstack([p.reshape(-1, 3), u.reshape(-1, 2) * 4096, c.reshape(-1, 4) * 255]), 3)
+        nv = len(np.unique(k, axis=0)); ni = len(k)
+        a = need.get(name, [0, 0, -1e9]); need[name] = [a[0] + nv, a[1] + ni, max(a[2], float(p[..., 2].max()))]
+    plan, free = {}, list(hosts)
+    sky = [n for n in need if 'sora' in n.lower() or 'sky' in n.lower()]
+    if sky:
+        cand = sorted([h for h in free if h['v'] >= 4], key=lambda h: (('sora' not in h['name'] and 'sky' not in h['tex'].lower()), h['v']))
+        if cand:
+            plan['sky'] = (cand[0]['name'], T1); free.remove(cand[0])
+        del need[sky[0]]
+    for name, (nv, ni, zmax) in sorted(need.items(), key=lambda x: -x[1][1]):
+        a = np.asarray(wtex[name])[..., 3]
+        want_alpha = (a < 128).mean() > 0.01
+        near = zmax > Z_BACK + 0.6 * (Z_FRONT - Z_BACK)
+        for tiles in ((T3, T2, T1) if near else (T1,)):
+            ok = [h for h in free if h['v'] >= nv * len(tiles) and h['i'] >= ni * len(tiles) and (h['alpha'] or not want_alpha)]
+            if ok:
+                h = min(ok, key=lambda h: (h['i'], -h['px']))
+                plan[name] = (h['name'], tiles); free.remove(h); break
+        else:
+            print('no host for', name, nv, ni)
+    return plan
+
+
+THEMES = {'plain': ['bgB_0102', 'bgA_0102'], 'underground': ['bgB_0302', 'bgA_0302'], 'castle': ['bgB_0E02', 'bgA_0E02'],
+          'water': ['bgB_0502', 'bgA_0502'], 'desert': ['bgB_0402', 'bgA_0402'], 'snow': ['bgB_0702', 'bgA_0702'],
+          'athletic': ['bgB_0B02', 'bgA_0B02'], 'woods': ['bgB_0602', 'bgA_0602'], 'airship': ['bgB_5602', 'bgA_5602'],
+          'hauntedhouse': ['bgB_3F02', 'bgA_3F02']}
+
 if __name__ == '__main__':
+    import os
+    for th in (sys.argv[1:] or THEMES):
+        if th == 'plain':
+            Z_FRONT, Z_BACK = 479.0, -512.0
+            plan = PLAIN
+        else:
+            plan = auto_plan(th, THEMES[th])
+        zs, log = build(th, THEMES[th], plan)
+        print(th, '\n  ' + '\n  '.join(log))
+        open(f'/tmp/WW_DV_{th}.Nin_NX_NVN.zs', 'wb').write(zs)
+        print(th, len(zs), os.path.getsize(GAME + f'WU_DV_{th}.Nin_NX_NVN.zs'))
+    sys.exit(0)
+
+if __name__ == '__old__':
     zs, log = build('plain', ['bgB_0102', 'bgA_0102'], PLAIN)
     print('\n'.join(log))
     open('/tmp/WW_DV_plain.Nin_NX_NVN.zs', 'wb').write(zs)

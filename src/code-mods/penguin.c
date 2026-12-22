@@ -84,7 +84,7 @@ typedef struct {
 } PgPlayer;
 
 static PgPlayer pg_p[4];
-static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1;
+static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1;
 static long long pg_ini_mtime = -1;
 static unsigned pg_ticks;
 static FILE *pg_log;
@@ -95,7 +95,7 @@ static long long pg_mtime(void) { struct stat s; return stat(pg_ini(), &s) ? -1 
 static void pg_load(void) {
     pg_loaded = 1;
     pg_ini_mtime = pg_mtime();
-    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1;
+    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1;
     const char *ini = pg_ini();
     FILE *f = fopen(ini, "r");
     if (f) {
@@ -105,6 +105,7 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_debug=", 14)) pg_debug = atoi(line + 14) != 0;
             else if (!strncmp(line, "penguin_slide=", 14)) pg_slide = atoi(line + 14) != 0;
             else if (!strncmp(line, "penguin_swim=", 13)) pg_swim = atoi(line + 13) != 0;
+            else if (!strncmp(line, "penguin_slide_pose=", 19)) pg_slide_pose = atoi(line + 19) != 0;
         }
         fclose(f);
     }
@@ -211,7 +212,7 @@ void penguin_step(uint64_t player) {
         p->sliding = 0;
     } else {
         // ---- belly slide
-        int crouch = st == ST_CROUCH || st == ST_CROUCH_WALK;
+        int crouch = st == ST_CROUCH || st == ST_CROUCH_WALK || (pg_slide_pose && st == ST_SLIP);
         if (pg_slide && crouch && ground) {
             if (!p->sliding) {
                 float before = fabsf(vx) > fabsf(p->last_vx) ? vx : p->last_vx;  // (the crouch's first frame may brake)
@@ -314,6 +315,22 @@ PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     if (0) st_note(x[0], (uint32_t)x[1]);  // (off: the entries hold no name pointers, 2026-12-22)
     uint64_t player = x[0] - 0x3f0;
     uint32_t to = (uint32_t)x[1];
+    // ---- (2026-12-22) the belly slide lying down: a crouch at running speed becomes the game's slide on the belly/
+    // back (cState_Slip, the slope slide), held on flat ground by penguin_step; a crouch asked for during it (the
+    // slide's own end on flat ground) keeps it sliding. Off with penguin_slide_pose=0.
+    if (pg_slide_pose && (to == ST_CROUCH || to == ST_CROUCH_WALK))
+        for (int i = 0; i < 4; i++)
+            if (pg_p[i].player == player && pg_p[i].penguin && (LD32(player + PG_GROUND) & 1)) {
+                float vx = pg_getf(player + PG_VX);
+                uint32_t cur = LD32(player + PG_STATE);
+                if (fabsf(vx) >= SLIDE_START || (cur == ST_SLIP && pg_p[i].sliding)) {
+                    static unsigned n;
+                    if (n++ < 30) PGLOG("[penguin] crouch at vx %.2f (state %u): belly slide (slip)\n", vx, cur);
+                    if (cur == ST_SLIP) return 1;  // (already sliding: stays)
+                    x[1] = ST_SLIP;
+                    return 0;
+                }
+            }
     if (to < 51 || to > 53) return 0;
     for (int i = 0; i < 4; i++)
         if (pg_p[i].player == player && pg_p[i].penguin) {
