@@ -34,9 +34,13 @@ def flags(cell):
     a = t[..., 3] / 255.0
     g = green_mask(t)
     # (NSMBU's grass is dense: a top with grass leaves across it is an open top too)
-    top = a[:6].mean() < .8 or g[:3].mean() > .5  # (grass up to the top edge; partial leaves = hanging from above)
-    # (sides: only the earth part, rows 18-58: the grass leaves overhang the sides at the top)
-    return a.mean(), dict(T=top, B=a[-6:].mean() < .8, L=a[18:58, :6].mean() < .8, R=a[18:58, -6:].mean() < .8)
+    # (top and bottom: the middle columns only, so a rounded side edge doesn't count as an open top or bottom;
+    # sides: only the earth part, rows 18-58, as the grass leaves overhang the sides at the top)
+    top = a[:6, 16:48].mean() < .8 or g[:3, 16:48].mean() > .5
+    # (bottom: also open when its very last rows are clearly see-through: a one-block-high platform's rounded
+    # underside (cell 13,1 was taken for a plain top corner: grass hanging to the bottom next to a cut one, 2026-12-22))
+    bot = a[-6:, 16:48].mean() < .8 or a[-2:, 16:48].mean() < .85
+    return a.mean(), dict(T=top, B=bot, L=a[18:58, :6].mean() < .8, R=a[18:58, -6:].mean() < .8)
 
 
 def is_ground(cell):

@@ -38,7 +38,7 @@ THEMES = {
 }
 ANIME = {'Normal': 'Pa0_jyotyu', 'Dark': 'Pa0_jyotyu_chika', 'Yogan': 'Pa0_jyotyu_yougan'}
 SLOPES = [(r, c) for r in range(24, 34) for c in range(4)]
-BLOCKS = {1: (16, 1), 2: (17, 1), 5: (18, 1), 7: (30, 0)}  # NSMBU row 0 column: Wii common tileset cell
+BLOCKS = {1: (16, 1), 2: (17, 1), 4: (18, 1), 5: (22, 1), 7: (30, 0)}  # (4 the used block, 5 the hard one: the Wii's grey stone, 2026-12-22)  # NSMBU row 0 column: Wii common tileset cell
 
 
 def arc_files(name):
@@ -213,6 +213,17 @@ def cell24(roles, f, var):
     """A 24 px Wii cell for NSMBU open sides f: each 12 px quarter from the tile whose role fits that quarter. A
     side that is open owns its half and the opposite half too when that one is closed (a top cell is the whole top
     tile, grass tips included; a one-block-high platform is the top tile's upper half over the bottom tile's lower)."""
+    if f['T'] and f['B']:
+        # (a one-block-high platform: the bottom tile's dirt and edge, under the whole top tile's grass, tips
+        # included; built by halves it cut the grass in a straight line, 2026-12-22)
+        base = cell24(roles, dict(f, T=False), var)
+        top = cell24(roles, dict(f, B=False), var)
+        t = np.asarray(top).copy(); b = np.asarray(base).copy()
+        g = wg.green_mask(t.astype(np.float32))
+        keep = np.zeros((24, 24), bool); keep[:12] = True
+        keep |= g
+        b[keep] = t[keep]
+        return Image.fromarray(b, 'RGBA')
     out = Image.new('RGBA', (24, 24), (0, 0, 0, 0))
     for qy in (0, 1):
         v = ('t' if f['T'] else 'b' if f['B'] else None) if qy == 0 else ('b' if f['B'] else 't' if f['T'] else None)
@@ -308,8 +319,8 @@ def convert_theme(theme, plan):
     out = pipes(out, tileset('Pa0_jyotyu'))
     for col, (cc, rr) in BLOCKS.items():
         cell = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
-        t = up32(cts.crop((cc * 32, rr * 32, cc * 32 + 32, rr * 32 + 32)))
-        cell.paste(block_look(t) if col != 7 else t.resize((64, 64), Image.LANCZOS), (0, 0))
+        raw = cts.crop((cc * 32, rr * 32, cc * 32 + 32, rr * 32 + 32))
+        cell.paste(block_px(raw) if col != 7 else up32(raw).resize((64, 64), Image.LANCZOS), (0, 0))
         out.paste(cell, (col * 64, 0))
     return src, out
 
@@ -339,6 +350,13 @@ def sheet(rows_imgs, path):
     S.resize((S.width // 2, S.height // 2), Image.LANCZOS).save(path)
 
 
+def block_px(cell32):
+    """The look the user chose on 2026-12-22 (option 2): the Wii tile's own 24 pixels, sharp (nearest x8, then
+    averaged down to 64), its own corners, nothing rounded."""
+    c = cell32.convert('RGBA').crop((4, 4, 28, 28)).resize((192, 192), Image.NEAREST)
+    return c.resize((64, 64), Image.BOX)
+
+
 def block_look(c64):
     """The look the user chose for Wii blocks (option 2, 2026-12-20): rounded corners, the full cell."""
     from PIL import ImageDraw
@@ -353,9 +371,9 @@ def anime_frames(common):
     fs = arc_files(common)
     hat = wii_tex.tileset_image(fs['/BG_tex/hatena_anime.bin'], 32).convert('RGBA')
     blk = wii_tex.tileset_image(fs['/BG_tex/block_anime.bin'], 32).convert('RGBA')
-    H = [block_look(up32(hat.crop((0, k * 32, 32, k * 32 + 32)))) for k in range(16)]
+    H = [block_px(hat.crop((0, k * 32, 32, k * 32 + 32))) for k in range(16)]
     nb = blk.height // 32
-    B = [block_look(up32(blk.crop((0, k * 32, 32, k * 32 + 32)))) for k in range(nb)]
+    B = [block_px(blk.crop((0, k * 32, 32, k * 32 + 32))) for k in range(nb)]
     ts = tileset(common)
     coin = up32(ts.crop((30 * 32, 0, 31 * 32, 32))).resize((64, 64), Image.LANCZOS)
     a = np.asarray(coin)[..., 3] > 40; ys, xs = np.nonzero(a)

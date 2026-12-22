@@ -506,7 +506,7 @@ static void ps_mus_find(const char *dir) {
 static int ps_mus_ready(void) {  // (both copies, or after a minute at least one)
     static int calls;
     if (ps_mus.ntp <= 0) return 0;
-    int need = ++calls > 15 ? 1 : 2;
+    int need = 1;  (void)calls;  // (one copy at times: the sound system makes its own from the pack's, 2026-12-22)
     for (int i = 0; i < ps_mus.ntp; i++) if (ps_mus.tp[i].nat < need) return 0;
     calls = 0;
     return 1;
@@ -516,7 +516,7 @@ static void ps_mus_write(int v, const char *dir) { ps_mus.searched = 1; ps_to(&p
 // (the editor sends the Wii/DS button a press of its own when it starts (the ghost press of 2026-12-20, it began a
 // style change by itself): presses in the first 1.5 s after the editor starts (its idle step called again after a
 // pause) are not the player's)
-static ULONGLONG last_commit, quiet_until;
+static ULONGLONG last_commit, quiet_until, last_style_set;
 #define menu_armed (GetTickCount64() >= quiet_until)
 static int swapped = -1;  // what the files hold now (-1 unknown)
 // the variant the mod's files hold now (so a start of the game in NSMBU writes nothing when they are NSMBU's)
@@ -677,11 +677,13 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             LOG("[estilos] step 1 done (3D World): next %d variant %d\n", final_style, final_variant);
             swap_to(0);
             applied = 0, via3d = 0, second_ready = 1;
+            last_style_set = GetTickCount64();
             save_state();
             return 0;
         }
         int v = st == 3 && pending > 0 ? pending : 0;
         LOG("[estilos] style %d set (variant %d)\n", st, v);
+        last_style_set = GetTickCount64();
         swap_to(v);
         applied = variant = v;
         save_state();
@@ -694,7 +696,13 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             ULONGLONG now = GetTickCount64();
             // (the editor starts, or comes back after a while, e.g. from playing; not after a style change's short
             // pause: a player's quick press right after one was taken for the ghost, 2026-12-20)
-            if (!last_commit || now - last_commit > 3000) { quiet_until = now + 6000; LOG("[estilos] editor (re)started at %llu ms\n", now); }
+            if (!last_commit || now - last_commit > 3000) {
+                // (right after a style change the player often opens the menu again at once: a short window then, so
+                // a quick press on NSMB Wii from another style is not taken for the ghost, 2026-12-22)
+                int after_change = last_style_set && now - last_style_set < 20000;
+                quiet_until = now + (after_change ? 1500 : 6000);
+                LOG("[estilos] editor (re)started at %llu ms%s\n", now, after_change ? " (after a style change)" : "");
+            }
             last_commit = now;
         }
         if (!second_ready || !guest_ptr(x[0])) return 0;
@@ -789,6 +797,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         uint32_t id2 = R32(ev + 0x10);
         if (id2 == 0xffffffffu) {  // (the Wii/DS button reaches this one too: same rewrite as below)
             int v = which_pane(R64(ev + 0x08));
+            if (v == 2) return 0;
             if (v && !menu_armed) return 0;
             if (v) {
                 W32(ev + 0x10, NSMBU_BTN);
@@ -819,6 +828,26 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     uint32_t id = R32(ev + 0x10);
     if (id == 0xffffffffu) {
         int v = which_pane(R64(ev + 0x08));
+        if (v) {  // (2026-12-22: the pane and its parent, at every Wii/DS event, real or ghost: what tells them apart)
+            static int nd;
+            uint64_t pn = R64(ev + 0x08);
+            if (nd++ < 40 && guest_ptr(pn)) {
+                char hx[0xc0 * 2 + 1], hp[0xc0 * 2 + 1];
+                for (int k = 0; k < 0xc0; k++) sprintf(hx + 2 * k, "%02x", ((uint8_t *)(uintptr_t)pn)[k]);
+                uint64_t par = R64(pn + 0x18);
+                hp[0] = 0;
+                if (guest_ptr(par)) for (int k = 0; k < 0xc0; k++) sprintf(hp + 2 * k, "%02x", ((uint8_t *)(uintptr_t)par)[k]);
+                const uint32_t *e = (const uint32_t *)(uintptr_t)ev;
+                LOG("[estilos] (%llu ms, %s) %s ev %08x %08x %08x %08x %08x %08x %08x %08x\n   pane %s\n   parent %s\n",
+                    GetTickCount64(), menu_armed ? "taken" : "quiet window", v == 1 ? "Wii" : "DS", e[0], e[1], e[2], e[3],
+                    e[4], e[5], e[6], e[7], hx, hp);
+            }
+        }
+        if (v == 2) {  // (NSMB DS is not made yet: its button does nothing; pressed by chance it took the Wii's models away)
+            static int nds;
+            if (nds++ < 10) LOG("[estilos] DS press ignored (not ready)\n");
+            return 0;
+        }
         if (v && !menu_armed) {
             static int ng;
             if (ng++ < 20) LOG("[estilos] %s press ignored at %llu ms: the editor's own, at its start\n",

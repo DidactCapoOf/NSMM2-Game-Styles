@@ -88,8 +88,8 @@ def extra_icons():
     """Blocks and ground: from the Wii tiles the ground converter uses (auto_wii), with its rounded block look."""
     import auto_wii as aw
     cts = aw.tileset('Pa0_jyotyu')
-    blk = lambda c, r: aw.block_look(aw.up32(cts.crop((c * 32, r * 32, c * 32 + 32, r * 32 + 32))))
-    out = {'P_RengaBlock_00': blk(16, 1), 'P_HatenaBlock_00': blk(17, 1), 'P_HardBlock_00': blk(19, 1)}
+    blk = lambda c, r: aw.block_px(cts.crop((c * 32, r * 32, c * 32 + 32, r * 32 + 32)))
+    out = {'P_RengaBlock_00': blk(16, 1), 'P_HatenaBlock_00': blk(17, 1), 'P_HardBlock_00': blk(22, 1)}
     roles = aw.wii_roles(aw.THEMES['plain'][0])
     g = Image.new('RGBA', (128, 128), (0, 0, 0, 0))
     for x in (0, 1):
