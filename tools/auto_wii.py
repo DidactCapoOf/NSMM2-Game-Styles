@@ -298,6 +298,28 @@ def convert_theme(theme, plan):
             # (the Wii way: a closed cell is fill, or one of the inner-corner tiles where NSMBU shows grass inside)
             # (closed cells are plain fill: NSMBU's grass inside them is its junctions, which Wii doesn't draw)
             c24 = roles[inner][0] if inner and not any(f.values()) else cell24(roles, f, c + r)
+            # (2026-12-22: an inner corner that is also a wall's edge or bottom (open L/R/B), and a wall's foot with
+            # steps on both sides: the Wii inner tiles' grass laid over the cell, where it was left out and the
+            # step's grass ended in a straight cut against the wall)
+            if not f['T']:
+                t = np.asarray(src.crop((c * 64, r * 64, c * 64 + 64, r * 64 + 64))).astype(np.float32)
+                gm = wg.green_mask(t)[:24]
+                gl, gr = gm[:, :32].mean(), gm[:, 32:].mean()
+                want = []
+                if any(f.values()) and inner:
+                    want = [inner]
+                elif not inner and gl > .1 and gr > .1:
+                    want = ['ir', 'il']
+                if want:
+                    b = np.asarray(c24.convert('RGBA')).copy()
+                    for k in want:
+                        g = np.asarray(roles[k][0].convert('RGBA'))
+                        m = wg.green_mask(g.astype(np.float32))
+                        if len(want) == 2:  # (steps on both sides: each one's grass on its own half)
+                            if k == 'ir': m[:, 12:] = False
+                            else: m[:, :12] = False
+                        b[m] = g[m]
+                    c24 = Image.fromarray(b, 'RGBA')
             out.paste(up_ctx(c24, roles, f, c + r), (c * 64, r * 64))
             continue
         else:
