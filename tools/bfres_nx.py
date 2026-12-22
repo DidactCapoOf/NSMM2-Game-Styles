@@ -155,7 +155,11 @@ class Bfres:
             st = fv['strides'][buf]
             if n * st > fv['sizes'][buf]:
                 raise ValueError('%s: %d vertices do not fit (%d)' % (name, n, fv['sizes'][buf] // st))
-            data, sz = self.encode(fmt, attrs[name])
+            vals = attrs.get(name)
+            if vals is None:  # (an attribute the caller did not give: a second UV set gets the first one's, else 0)
+                vals = attrs['_u0'] if name.startswith('_u') and '_u0' in attrs else \
+                    (np.ones((n, 4)) if name.startswith('_c') else np.zeros((n, 4)))
+            data, sz = self.encode(fmt, vals)
             base = fv['bufs'][buf]
             if st == sz and off == 0:
                 self.b[base:base + n * st] = data

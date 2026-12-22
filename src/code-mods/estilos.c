@@ -571,6 +571,30 @@ static void bg_start(int v, const char *dir) {
     }
 }
 
+// (2026-12-22: "Restart the Game" in the recomp's menu (F1 > Quit) starts the game again in the same process: this
+// DLL stays loaded with its variant, the files keep the variant's bytes, but the game's memory is new, so the
+// textures, the music bank and the models patched in memory are NSMBU's again. Seen when the editor starts: the
+// copies of the variant's textures found before no longer hold them -> everything written in memory again.)
+static void recheck_memory(void) {
+    if (ps_tex.ntp <= 0) return;
+    int any = 0, ok = 0;
+    for (int i = 0; i < ps_tex.ntp && !ok; i++)
+        for (int k = 0; k < ps_tex.tp[i].nat && !ok; k++) {
+            MEMORY_BASIC_INFORMATION mi;
+            uint8_t *a = ps_tex.tp[i].at[k];
+            any = 1;
+            if (VirtualQuery(a, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+                !memcmp(a, ps_tex.tp[i].n, ps_tex.tp[i].len))
+                ok = 1;
+        }
+    if (ok) return;
+    LOG("[estilos] the variant's textures are not in memory%s (the game was restarted?): all written again\n",
+        any ? " any more" : "");
+    ps_tex.searched = 0, ps_mod.searched = 0;
+    ps_to(&ps_mod, applied, VAR_DIR[applied]);
+    bg_start(applied, VAR_DIR[applied]);
+}
+
 static void swap_to(int v) {
     if (v == swapped) return;
     char dst[512], src[512];
@@ -674,8 +698,18 @@ __declspec(dllexport) void mod_init(void) {
     unsigned long pid = 0; int v = 0;
     if (f) {
         if (fscanf(f, "%lu %d", &pid, &v) == 2 && pid == GetCurrentProcessId() && v >= 0 && v <= 2) {
-            applied = variant = v;
-            LOG("[estilos] reloaded while the game runs: variant %d kept\n", v);
+            // (the same process: the DLL changed while the game runs, or the game was restarted from its own menu
+            // (F1 > Quit > Restart the Game, 2026-12-22): then the game's memory was wiped and it starts with its own
+            // saved style, so the variant must start again too. The game's scene object tells which: it is there
+            // while the game runs and not yet at a restart.)
+            MEMORY_BASIC_INFORMATION mi;
+            int alive = VirtualQuery((void *)(uintptr_t)0x7002c57098ull, &mi, sizeof mi) && mi.State == MEM_COMMIT &&
+                        !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && guest_ptr(R64(0x7002c57098ull));
+            if (alive) {
+                applied = variant = v;
+                LOG("[estilos] reloaded while the game runs: variant %d kept\n", v);
+            } else
+                LOG("[estilos] the game was restarted: variant %d dropped\n", v);
         }
         fclose(f);
     }
@@ -720,6 +754,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
                 int after_change = last_style_set && now - last_style_set < 20000;
                 quiet_until = now + (after_change ? 1500 : 6000);
                 LOG("[estilos] editor (re)started at %llu ms%s\n", now, after_change ? " (after a style change)" : "");
+                if (applied && !after_change) recheck_memory();
             }
             last_commit = now;
         }
