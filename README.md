@@ -9,7 +9,7 @@ A mod for **Super Mario Maker 2** running on **SMM2Recomp** that adds two new ga
 Each style uses graphics converted from *your own* copy of the original game, and over time gets its own
 power-ups and mechanics (Penguin Suit, Mini Mushroom, hidden areas…).
 
-> **Status: early work in progress (about 40%).** See the project page for what works today.
+> **Status: early work in progress (about 47%).** See the project page for what works today.
 > Expect bugs and missing parts. Back up your saves.
 
 ---

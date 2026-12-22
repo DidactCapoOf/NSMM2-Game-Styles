@@ -45,9 +45,9 @@ header.hero{background:linear-gradient(180deg,#3fa9f5,#7fd0ff);color:#0a2540;pad
     <div>
       <h1>NSMB Wii and NSMB DS styles for Super Mario Maker 2</h1>
       <p>A mod for Super Mario Maker 2 running on SMM2Recomp that adds two new styles under <b>Extra Game Styles</b>, next to 3D World: New Super Mario Bros. Wii and New Super Mario Bros. DS, each with its own graphics and, over time, its own power-ups and mechanics.</p>
-      <div class="big" id="pct">42%</div>
-      <div class="meter" aria-hidden="true"><i id="bar" style="width:42%"></i></div>
-      <small>Estimated overall progress, weighted by how much each part matters. Updated December 20, 2026 (evening).</small>
+      <div class="big" id="pct">47%</div>
+      <div class="meter" aria-hidden="true"><i id="bar" style="width:47%"></i></div>
+      <small>Estimated overall progress, weighted by how much each part matters. Updated December 22, 2026 (evening).</small>
     </div>
     <div class="shot"><img src="img/juego_terreno.webp" alt="Mario Maker 2 editor with NSMB Wii ground in a course" width="1400" height="895"></div>
   </div>
@@ -107,20 +107,23 @@ figcaption{padding:10px 14px;font-size:15px}
         <h3>Working now</h3>
         <ul>
           <li>NSMB Wii and NSMB DS buttons under Extra Game Styles, with their names and logos.</li>
-          <li>Switching to or from an extra style resets the course, like 3D World, and loads the right files.</li>
-          <li>Wii ground in all 10 themes, day and night, from the original pixels (no AI upscaling).</li>
-          <li>Wii ? Block, brick, hard block, coins and green pipes, with rounded blocks.</li>
+          <li>Switching to or from an extra style resets the course, like 3D World, and loads the right files, from any style.</li>
+          <li>Wii ground in all 10 themes, day and night, from the original pixels (no AI upscaling), with the Wii's inner corners and one-block-high platforms.</li>
+          <li>Wii ? Block, brick, hard block, coins and green pipes, in the Wii's sharp original pixels.</li>
           <li>29 Wii enemies and items: Goomba, Koopas, Spiny, Buzzy Beetle, Boo, Dry Bones, Bob-omb, Blooper,
             Lakitu, Hammer Bro, Chain Chomp, Cheep Cheeps, Piranha Plants, Thwomp, Monty Mole, Magikoopa and the power-ups.</li>
           <li>Wii icons in the parts wheel and the Wii logo on the editor's style button.</li>
           <li>Wii music for every theme, its fast version, the Star and the fanfares, converted without re-encoding.</li>
-          <li>The Penguin Suit takes the Super Acorn's place, with the belly slide; the acorn's gliding is off for it.</li>
+          <li>The Penguin Suit takes the Super Acorn's place, with Penguin Mario's model and the belly slide; the acorn's gliding is off for it.</li>
+          <li>The Wii grassland background (hills, mounds, bushes, clouds) in the editor and in play, framed like on the Wii.</li>
+          <li>Restarting the game from the recomp's menu keeps the Wii style's graphics and music.</li>
         </ul>
       </div>
       <div>
         <h3>In progress</h3>
         <ul>
-          <li>Penguin Mario's look and the rest of the suit: fast swimming, ice balls, grip on ice.</li>
+          <li>The rest of the Penguin Suit: the item staying still on the ground, the slide pose, ice balls, grip on ice.</li>
+          <li>Wii backgrounds for the other themes: desert shown (still hazy), underground, castle, snow and ghost house being tested; water, forest, sky and airship not yet.</li>
           <li>Ice Flower and Mini Mushroom as new parts.</li>
           <li>Marking the Wii button as the current style in the style menu.</li>
         </ul>
@@ -128,7 +131,8 @@ figcaption{padding:10px 14px;font-size:15px}
       <div>
         <h3>Next</h3>
         <ul>
-          <li>Wii backgrounds and sounds.</li>
+          <li>Wii sound effects.</li>
+          <li>Wii mechanics: rising ground, rotating platforms, dancing mushrooms, sand geysers and quicksand.</li>
           <li>Narrow ledges you shimmy along and climbable fences.</li>
           <li>Full NSMB DS, with mini-scale terrain.</li>
           <li>Hidden areas like in NSMB Wii.</li>
@@ -174,14 +178,14 @@ figcaption{padding:10px 14px;font-size:15px}
 <script>
 {
 const parts=[
-  ['Technical base','Mod loader, hooks, one-time rebuild',75],
-  ['Style buttons','Extra styles switch with a course reset; style not saved in courses yet',70],
-  ['NSMB Wii ground','10 themes, day and night, original pixels',80],
-  ['Wii blocks and pipes','Rounded blocks; colored pipes left',60],
+  ['Technical base','Mod loader, hooks, one-time rebuild, in-game restart',80],
+  ['Style buttons','Switch from any style with a course reset; style not saved in courses yet',75],
+  ['NSMB Wii ground','10 themes, day and night, original pixels, inner corners',85],
+  ['Wii blocks and pipes','Original sharp pixels; colored pipes left',65],
   ['Wii enemies and items','29 done; bosses, wings and a few enemies left',55],
-  ['Wii backgrounds','Format located',2],
-  ['Music and sounds','Music for every theme done; sound effects left',50],
-  ['Mario and power-ups','Penguin Suit part and belly slide; its look left',20],
+  ['Wii backgrounds','Grassland done, desert shown; 8 themes left',30],
+  ['Music and sounds','Music for every theme, garbled audio fixed; sound effects left',55],
+  ['Mario and power-ups','Penguin Suit part, model and belly slide; item and ice balls left',30],
   ['Own parts palette','Wii icons in the wheel; new parts left',25],
   ['NSMB DS','Graphics extracted, test upscales',4],
   ['New mechanics','Hidden areas, Mini Mushroom, Ice Flower',2]
