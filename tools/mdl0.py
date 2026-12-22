@@ -311,7 +311,8 @@ class Model:
                 pp, nn, uu, cc = [], [], [], []
                 for (m, pi, ni, ci, ti) in t:
                     M = single if single is not None else mtx_of(m)
-                    v = M @ np.append(P[pi], 1.0)
+                    pv = P[pi] if len(P[pi]) == 3 else np.append(P[pi], 0.0)  # (2D positions: z 0)
+                    v = M @ np.append(pv, 1.0)
                     pp.append(v[:3])
                     nn.append((M[:3, :3] @ N[ni]) if N is not None and ni is not None else [0, 0, 1])
                     uu.append(U[ti] if U is not None and ti is not None else [0, 0])

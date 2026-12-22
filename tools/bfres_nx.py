@@ -25,7 +25,8 @@ import numpy as np
 class Bfres:
     def __init__(self, data):
         self.b = bytearray(data)
-        flags, size, off = struct.unpack_from('<IIQ', self.b, 0x980)
+        pi = struct.unpack_from('<Q', self.b, 0xb0)[0] or 0x980  # (the memory pool info: its place is in the header)
+        flags, size, off = struct.unpack_from('<IIQ', self.b, pi)
         self.pool = off
         self.pool_size = size
 

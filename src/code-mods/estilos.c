@@ -592,6 +592,24 @@ static void swap_to(int v) {
             }
             want++, n += put_over(dst, src, 1);
         }
+    // (2026-12-22: the backgrounds, the same way: Model/WU_DV_<theme>[_D][_V] gets mods\<mod>\romfs\Model\WW_DV_...
+    // when the mod has one; only the files the mod has are made (from NSMBU's, used from the next start))
+    for (int t = 0; t < 10; t++)
+        for (int d = 0; d < 4; d++) {
+            static const char *const DSFX[4] = {"", "_D", "_V", "_D_V"};
+            char ww[96];
+            snprintf(ww, sizeof ww, "mods\\%s\\romfs\\Model\\WW_DV_%s%s.Nin_NX_NVN.zs", dir, THEME[t], DSFX[d]);
+            if (fsize(ww) < 0) continue;
+            snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Model\\WU_DV_%s%s.Nin_NX_NVN.zs", dir, THEME[t], DSFX[d]);
+            if (v) snprintf(src, sizeof src, "%s", ww);
+            else snprintf(src, sizeof src, ORIG "Model\\WU_DV_%s%s.Nin_NX_NVN.zs", THEME[t], DSFX[d]);
+            if (fsize(dst) < 0) {
+                snprintf(src, sizeof src, ORIG "Model\\WU_DV_%s%s.Nin_NX_NVN.zs", THEME[t], DSFX[d]);
+                copy_new(dst, src);
+                continue;
+            }
+            want++, n += put_over(dst, src, 1);
+        }
     static const char *const ANIME[3] = {"Normal", "Dark", "Yogan"};  // (blocks and coins: ? block, brick...)
     for (int k = 0; k < 3; k++) {
         snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_FieldAnime_%s.pack", dir, ANIME[k]);
