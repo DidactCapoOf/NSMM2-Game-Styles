@@ -262,9 +262,56 @@ PG_EXPORT int mod_hook_list(uint64_t *out, int max) {
     out[0] = CHANGE_STATE;
     return 1;
 }
+// ---- (2026-12-22, finding the items' states) every actor's state machine goes through this changeState: the first
+// time a state table is seen, its state names go to mods-code\estados.log, and each table's first transitions with
+// the machine's address. (The table: machine+0x30, 0x40 bytes a state; a name pointer somewhere in the entry.)
+static int st_readable(uint64_t a, size_t n) {
+    if (a < 0x7000000000ull || a + n > 0x7800000000ull) return 0;
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT ||
+        (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        return 0;
+    return (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
+}
+static const char *st_name(uint64_t e, int *off) {
+    for (int k = 0; k < 8; k++) {
+        if (*off >= 0 && k != *off) continue;
+        uint64_t q = *(const uint64_t *)(uintptr_t)(e + 8 * k);
+        if (st_readable(q, 8) && !memcmp((const void *)(uintptr_t)q, "cState_", 7)) { *off = k; return (const char *)(uintptr_t)q; }
+    }
+    return NULL;
+}
+static FILE *st_log;
+static struct { uint64_t tbl; int off, n; } st_seen[1024];
+static int st_nseen;
+static void st_note(uint64_t mach, uint32_t to) {
+    if (!st_readable(mach, 0x40)) return;
+    uint64_t tbl = *(const uint64_t *)(uintptr_t)(mach + 0x30);
+    uint32_t cur = *(const uint32_t *)(uintptr_t)(mach + 8);
+    int i;
+    for (i = 0; i < st_nseen; i++) if (st_seen[i].tbl == tbl) break;
+    if (i == st_nseen) {
+        if (st_nseen >= 1024 || !st_readable(tbl, 0x40)) return;
+        st_seen[st_nseen].tbl = tbl, st_seen[st_nseen].off = -1, st_seen[st_nseen].n = 0, st_nseen++;
+        if (!st_log) st_log = fopen("mods-code\\estados.log", "a");
+        if (!st_log) return;
+        fprintf(st_log, "table %#llx (machine %#llx):", (unsigned long long)tbl, (unsigned long long)mach);
+        for (int k = 0; k < 96 && st_readable(tbl + 0x40ull * k, 0x40); k++) {
+            const char *nm = st_name(tbl + 0x40ull * k, &st_seen[i].off);
+            if (!nm) break;
+            fprintf(st_log, " %d=%s", k, nm + 7);
+        }
+        fprintf(st_log, "\n"); fflush(st_log);
+    }
+    if (st_log && st_seen[i].n < 12) {
+        st_seen[i].n++;
+        fprintf(st_log, "  %#llx: %d -> %u\n", (unsigned long long)mach, (int)cur, to); fflush(st_log);
+    }
+}
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
     if (addr != CHANGE_STATE) return 0;
+    if (0) st_note(x[0], (uint32_t)x[1]);  // (off: the entries hold no name pointers, 2026-12-22)
     uint64_t player = x[0] - 0x3f0;
     uint32_t to = (uint32_t)x[1];
     if (to < 51 || to > 53) return 0;

@@ -280,59 +280,52 @@ static void copy_new(const char *dst, const char *src) {  // (a missing file: ma
 // StaticHighFreqSound.pack and kept in memory: that copy is found in the game's memory and rewritten too (with
 // fuentes\CourseSceneBGM_WU_wii.bars or _orig.bars, the same size). fuentes\musica.txt: "<stream name> <size>".
 #define STREAM_DIR "Sound\\Resource\\Stream\\"
-static unsigned char *bars_mem;  // (the bank in the game's memory)
+static unsigned char *bars_mem[8];  // (every copy of the bank in the game's memory: the pack's and the sound
+static int bars_n;                  //  system's own; 2026-12-22: patching only the first left the music garbled)
 static long bars_len;
-static unsigned char *find_bars(const unsigned char *sig, size_t n, long len) {
-    MEMORY_BASIC_INFORMATION mi;
-    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull; a += mi.RegionSize) {
-        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
+static int find_bars(const unsigned char *a, const unsigned char *b, long len, unsigned char **out, int max) {
+    MEMORY_BASIC_INFORMATION mi; int k = 0;
+    uint32_t m0; memcpy(&m0, a, 4);
+    for (uint64_t ad = 0x7000000000ull; ad < 0x7800000000ull && k < max; ad += mi.RegionSize) {
+        if (!VirtualQuery((void *)(uintptr_t)ad, &mi, sizeof mi)) break;
         if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
             !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
             continue;
         const unsigned char *p = (const unsigned char *)mi.BaseAddress, *end = p + mi.RegionSize;
-        uint32_t m0; memcpy(&m0, sig, 4);
-        for (const unsigned char *q = p; q + len <= end; q += 4)  // (the bank sits 4-byte aligned at least)
-            if (*(const uint32_t *)q == m0 && !memcmp(q, sig, n)) return (unsigned char *)q;
+        for (const unsigned char *q = p; q + len <= end && k < max; q += 4)  // (4-byte aligned at least)
+            if (*(const uint32_t *)q == m0 && !memcmp(q, a, 0x40) &&
+                (!memcmp(q, a, (size_t)len) || (b && !memcmp(q, b, (size_t)len))))
+                out[k++] = (unsigned char *)q;
     }
-    return NULL;
+    return k;
 }
 static int made_after_start(const char *path) {  // (a file made since the game started is not in its file list yet)
     WIN32_FILE_ATTRIBUTE_DATA fa; FILETIME c, e, k, u;
     if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fa) || !GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 1;
     return CompareFileTime(&fa.ftCreationTime, &c) > 0;
 }
-static void music_to(int v, const char *dir) {
+static void ps_mus_find(const char *dir);
+static int ps_mus_ready(void);
+static void ps_mus_write(int v, const char *dir);
+static int music_to(int v, const char *dir) {  // (-> 1: the Wii music asked but the bank is not loaded yet)
     char man[512], dst[512], src[512], line[256];
     snprintf(man, sizeof man, "mods\\%s\\fuentes\\musica.txt", dir);
     FILE *f = fopen(man, "r");
-    if (!f) return;
+    if (!f) return 0;
+    int deferred = 0;
+
     static const char *mk[] = {"Sound", "Sound\\Resource", "Sound\\Resource\\Stream"};
     for (int i = 0; i < 3; i++) {
         snprintf(dst, sizeof dst, "mods\\%s\\romfs\\%s", dir, mk[i]);
         CreateDirectoryA(dst, NULL);
     }
-    {   // (the bank first: still there? found?)
-        long ol = 0, wl = 0; char bp[512];
-        snprintf(bp, sizeof bp, "mods\\%s\\fuentes\\CourseSceneBGM_WU_orig.bars", dir);
-        unsigned char *ob = slurp(bp, &ol);
-        snprintf(bp, sizeof bp, "mods\\%s\\fuentes\\CourseSceneBGM_WU_wii.bars", dir);
-        unsigned char *wb = slurp(bp, &wl);
-        if (bars_mem && (!ob || !wb || ol != wl ||
-                         (memcmp(bars_mem, ob, (size_t)ol) && memcmp(bars_mem, wb, (size_t)ol))))
-            bars_mem = NULL;
-        if (!bars_mem && ob && ol > 0x100) {
-            bars_mem = find_bars(ob, 0x100, ol);
-            if (bars_mem && memcmp(bars_mem, ob, (size_t)ol)) bars_mem = NULL;
-            if (!bars_mem && wb && wl == ol) {
-                bars_mem = find_bars(wb, 0x100, wl);
-                if (bars_mem && memcmp(bars_mem, wb, (size_t)wl)) bars_mem = NULL;
-            }
-            bars_len = ol;
-        }
-        free(ob), free(wb);
+    {   // (the bank: every copy in memory. 2026-12-22: the game keeps two, the pack's and the sound system's own
+        // (page-aligned, some bytes changed at load), and plays from the second: only the changed ranges are
+        // written now, found by anchors like the textures (fuentes\banco_musica.bin))
+        ps_mus_find(dir);
     }
-    if (v && !bars_mem) {
-        if (!bars_mem) { LOG("[estilos] music: the bank is not in memory yet, NSMBU's music kept\n"); v = 0; }
+    if (v && !ps_mus_ready()) {
+        { LOG("[estilos] music: the bank is not in memory yet, NSMBU's music kept for now\n"); v = 0; deferred = 1; }
     }
     {   // (any stream file not ready for this start (new, too small, made since): NSMBU's music this time)
         int notready = 0;
@@ -394,15 +387,10 @@ static void music_to(int v, const char *dir) {
     snprintf(src, sizeof src, "mods\\%s\\fuentes\\CourseSceneBGM_WU_wii.bars", dir);
     unsigned char *wb = slurp(src, &wl);
     if (fresh) LOG("[estilos] music: %d stream files made now, they count from the next start\n", fresh);
-    if (ob && wb && ol == wl && ol > 0x100 && (!v || (!fresh && n == want))) {
-        if (bars_mem && memcmp(bars_mem, ob, (size_t)bars_len) && memcmp(bars_mem, wb, (size_t)bars_len)) {
-            LOG("[estilos] music bank: the copy found is no longer there\n");  // (see the textures)
-            bars_mem = NULL;
-        }
-        if (bars_mem) memcpy(bars_mem, v ? wb : ob, (size_t)bars_len);
-    }
+    if (!v || (!fresh && n == want)) ps_mus_write(v, dir);
     free(ob), free(wb);
     LOG("[estilos] music of %s written (%d of %d)\n", v ? "NSMB Wii" : "NSMBU", n, want);
+    return deferred;
 }
 
 
@@ -505,6 +493,25 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
     LOG("[estilos] %s of %s written (%d)\n", ps->what, v ? "NSMB Wii" : "NSMBU", n);
 }
 static void tex_to(int v, const char *dir) { ps_to(&ps_tex, v, dir); }
+static PatchSet ps_mus = {"banco_musica.bin", "music bank", NULL, -1, 0, NULL};
+static void ps_mus_find(const char *dir) {
+    if (ps_mus.ntp < 0) ps_load(&ps_mus, dir);
+    if (ps_mus.ntp <= 0) return;
+    for (int i = 0; i < ps_mus.ntp; i++) ps_mus.tp[i].nat = 0;
+    ps_find(&ps_mus);
+    int c[5] = {0};
+    for (int i = 0; i < ps_mus.ntp; i++) c[ps_mus.tp[i].nat]++;
+    LOG("[estilos] music bank pieces with 0/1/2/3/4 copies: %d %d %d %d %d\n", c[0], c[1], c[2], c[3], c[4]);
+}
+static int ps_mus_ready(void) {  // (both copies, or after a minute at least one)
+    static int calls;
+    if (ps_mus.ntp <= 0) return 0;
+    int need = ++calls > 15 ? 1 : 2;
+    for (int i = 0; i < ps_mus.ntp; i++) if (ps_mus.tp[i].nat < need) return 0;
+    calls = 0;
+    return 1;
+}
+static void ps_mus_write(int v, const char *dir) { ps_mus.searched = 1; ps_to(&ps_mus, v, dir); }
 
 // (the editor sends the Wii/DS button a press of its own when it starts (the ghost press of 2026-12-20, it began a
 // style change by itself): presses in the first 1.5 s after the editor starts (its idle step called again after a
@@ -527,6 +534,7 @@ static void mark_write(const char *dir, int v) {
     if (f) fprintf(f, "%d\n", v), fclose(f);
 }
 static CRITICAL_SECTION bg_cs;
+static int bg_init;
 static volatile LONG bg_want = -1, bg_running;
 static const char *bg_dir;
 static DWORD WINAPI bg_main(LPVOID unused) {
@@ -535,9 +543,15 @@ static DWORD WINAPI bg_main(LPVOID unused) {
         LONG v = InterlockedExchange(&bg_want, -1);
         if (v < 0) break;
         EnterCriticalSection(&bg_cs);
-        music_to((int)v, bg_dir);
+        int deferred = music_to((int)v, bg_dir);
         tex_to((int)v, bg_dir);
         LeaveCriticalSection(&bg_cs);
+        // (at boot the bank is loaded some seconds after this mod: asked again until it is there, 2026-12-22)
+        static int tries;
+        if (deferred && tries++ < 60) {
+            Sleep(4000);
+            InterlockedCompareExchange(&bg_want, v, -1);
+        } else if (!deferred) tries = 0;
     }
     InterlockedExchange(&bg_running, 0);
     if (bg_want >= 0 && !InterlockedExchange(&bg_running, 1)) {  // (asked again while it was ending)
@@ -547,8 +561,7 @@ static DWORD WINAPI bg_main(LPVOID unused) {
     return 0;
 }
 static void bg_start(int v, const char *dir) {
-    static int init;
-    if (!init) InitializeCriticalSection(&bg_cs), init = 1;
+    if (!bg_init) InitializeCriticalSection(&bg_cs), bg_init = 1;
     bg_dir = dir;
     InterlockedExchange(&bg_want, v);
     if (!InterlockedExchange(&bg_running, 1)) {
@@ -612,8 +625,23 @@ static void save_state(void) {
     FILE *f = fopen(STATE_FILE, "w");
     if (f) fprintf(f, "%lu %d\n", GetCurrentProcessId(), applied), fclose(f);
 }
+// (2026-12-22 diagnostic: the music stays garbled with the bank patched; is the grassland theme's stream info
+// (channel offsets 1257088/2513856 NSMBU, 2373632/4746944 Wii) kept somewhere else, parsed at boot?)
+static DWORD WINAPI diag_music(LPVOID u) {
+    (void)u;
+    static const int waits[] = {20000, 60000, 1, 1};
+    for (int w = 0; w < 2; w++) {
+    Sleep(waits[w]);
+    EnterCriticalSection(&bg_cs);
+    ps_mus_find(VAR_DIR[1]);
+    LeaveCriticalSection(&bg_cs);
+    }
+    return 0;
+}
 __declspec(dllexport) void mod_init(void) {
     LOG("[estilos] loaded\n");
+    if (!bg_init) InitializeCriticalSection(&bg_cs), bg_init = 1;
+    { HANDLE h = CreateThread(NULL, 0, diag_music, NULL, 0, NULL); if (h) CloseHandle(h); }
     {   // (once: the mod's WU_Model.pack goes back to NSMBU's bytes; the Wii models are now written in memory)
         char mk[256], dst[256];
         snprintf(mk, sizeof mk, "mods\\nsmb_wii\\fuentes\\pack_original.txt");
@@ -803,6 +831,14 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             LOG("[estilos] (%llu ms) %s event at main+%#llx: ev %08x %08x %08x %08x %08x %08x %08x %08x | pane+0x50.. %016llx %016llx\n",
                 GetTickCount64(), v == 1 ? "Wii" : "DS", (unsigned long long)(addr - 0x7000000000ull), e[0], e[1], e[2], e[3], e[4], e[5], e[6],
                 e[7], (unsigned long long)R64(pn + 0x50), (unsigned long long)R64(pn + 0x58));
+            if (guest_ptr(x[0]) && guest_ptr(R64(x[0] + 0x2b8)) && guest_ptr(R64(R64(x[0] + 0x2b8) + 8 * 3))) {
+                // (the NSMBU button's own object, to find what tells an open menu: a closed one's buttons take no
+                // presses, the Wii/DS panes do — the user's clicks on the screen, 2026-12-22)
+                uint64_t bt = R64(R64(x[0] + 0x2b8) + 8 * 3);
+                char hx[0x490 * 2 + 1];
+                for (int k = 0; k < 0x490; k++) sprintf(hx + 2 * k, "%02x", ((uint8_t *)(uintptr_t)bt)[k]);
+                LOG("[estilos]   NSMBU button %#llx: %s\n", (unsigned long long)bt, hx);
+            }
             if (guest_ptr(x[0])) {  // (the menu's state, to tell a real press from the one the editor sends at its start)
                 uint64_t m = x[0];
                 LOG("[estilos]   menu %#llx: +280 %08x +288 %016llx +290 %08x +298 %08x +29c %08x +2e0 %08x +2e8 %08x\n",
