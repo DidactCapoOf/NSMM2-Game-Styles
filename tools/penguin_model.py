@@ -21,7 +21,7 @@ def wii_models():
     return br, {k: mdl0.Model(br, g[k]) for k in ('PMB_model', 'PMH_model')}
 
 
-def wii_vertices(m, want_tex=None):
+def wii_vertices(m, want_tex=None, local=False):
     """Unique corner vertices of the model's objects (those drawn with texture `want_tex`, if given), in model space:
     -> positions, normals, uvs, colors, bone names, triangle indices"""
     W = m.pose()
@@ -30,6 +30,7 @@ def wii_vertices(m, want_tex=None):
         obj_mat.setdefault(obj, mat)
     key = {}
     P, N, U, C, Bn, T = [], [], [], [], [], []
+    PL, NL = [], []  # (the same in their bone's own space)
     for oi, ob in enumerate(m.objects):
         mat = obj_mat.get(oi, 0)
         if want_tex and m.mat_tex.get(mat) != want_tex:
@@ -48,6 +49,9 @@ def wii_vertices(m, want_tex=None):
                     M = W[node]
                     key[k] = len(P)
                     P.append((M @ np.append(Pa[pi], 1.0))[:3])
+                    PL.append(np.array(Pa[pi], np.float64))
+                    nl = np.array(Na[ni], np.float64) if Na is not None and ni is not None else np.array([0, 1.0, 0])
+                    NL.append(nl / max(np.linalg.norm(nl), 1e-9))
                     n = M[:3, :3] @ Na[ni] if Na is not None and ni is not None else np.array([0, 1.0, 0])
                     N.append(n / max(np.linalg.norm(n), 1e-9))
                     U.append(Ua[ti] if Ua is not None and ti is not None else (0, 0))
@@ -55,6 +59,8 @@ def wii_vertices(m, want_tex=None):
                     Bn.append(m.bones[node]['name'])
                 t.append(key[k])
             T.append(t)
+    if local:
+        return np.array(PL), np.array(NL), Bn
     return (np.array(P), np.array(N), np.array(U, np.float64), np.array(C, np.float64), Bn,
             np.array(T, np.int64).reshape(-1))
 
@@ -78,8 +84,25 @@ def build(mario_raw):
             i = bones[i]['parent']
         return max(bones[i]['smooth'], 0) if i >= 0 else 0
     P, N, U, C, Bn, T = wii_vertices(W['PMB_model'])
+    # (2026-12-22: the vertices go to the model space of SMM2's own bind pose, not the Wii's: the two skeletons' rest
+    # poses differ, and with the Wii's the arms came out as a ring round Mario in a jump. The bones' own spaces are
+    # the same in both games (checked on the normal body: every vertex within 0.0003). So each vertex is its Wii
+    # bone-space position put through the inverse of SMM2's inverse bind matrix of that bone.)
+    PL, NL, _ = wii_vertices(W['PMB_model'], local=True)
+    sk = B.q(M['MMB_model'] + 0x18)
+    ns = struct.unpack_from('<H', B.b, sk + 0x3a)[0]
+    inv = B.q(sk + 0x20)
+    bind = []
+    for k in range(ns):
+        m = np.eye(4); m[:3] = np.array(struct.unpack_from('<12f', B.b, inv + 48 * k)).reshape(3, 4)
+        bind.append(np.linalg.inv(m))
     n = len(P)
-    idx = np.zeros((n, 4)); idx[:, 0] = [smooth_of(b) for b in Bn]
+    sidx = [smooth_of(b) for b in Bn]
+    for k in range(n):
+        Mk = bind[sidx[k]]
+        P[k] = (Mk @ np.append(PL[k], 1.0))[:3]
+        nn = Mk[:3, :3] @ NL[k]; N[k] = nn / max(np.linalg.norm(nn), 1e-9)
+    idx = np.zeros((n, 4)); idx[:, 0] = sidx
     wt = np.zeros((n, 4)); wt[:, 0] = 1.0
     B.write_shape(fs, {'_p0': P, '_n0': N, '_c0': C, '_i0': idx, '_w0': wt, '_u0': U}, T)
     log.append('body: %d vertices, %d triangles, bones %s' % (n, len(T) // 3, sorted(set(Bn))))

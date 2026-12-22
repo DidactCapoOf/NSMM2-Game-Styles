@@ -43,8 +43,13 @@ def to48(s, rate=48000):
         n = len(r)
         enc = encode(r, ch['coefs'])
         out['audio'].append(enc)
-        out['chans'].append(dict(ch, ps=enc[0], h1=0, h2=0))
+        # (BWAV +0x44: the decoder's state at the loop start, like SMM2's own: the loop frame's header and the
+        # two samples before it)
+        ls = int(round(s['loop_start'] * up / down)) // 14 * 14
+        dec = decode(enc, ch['coefs'], 0, 0, n)
+        out['chans'].append(dict(ch, ps=enc[ls // 14 * 8], h1=int(dec[ls - 1]) if ls else 0,
+                                 h2=int(dec[ls - 2]) if ls > 1 else 0))
     out['nsamples'] = n
     out['rate'] = rate
-    out['loop_start'] = int(round(s['loop_start'] * up / down))
+    out['loop_start'] = int(round(s['loop_start'] * up / down)) // 14 * 14
     return out
