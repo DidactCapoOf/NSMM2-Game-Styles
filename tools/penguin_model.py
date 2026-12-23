@@ -102,6 +102,12 @@ def build(mario_raw):
         Mk = bind[sidx[k]]
         P[k] = (Mk @ np.append(PL[k], 1.0))[:3]
         nn = Mk[:3, :3] @ NL[k]; N[k] = nn / max(np.linalg.norm(nn), 1e-9)
+    # (2026-12-23: the Wii's vertex colours are its baked shading (grey, 0.18..1); SMM2 lights the model itself and
+    # its own vertex colours are all white: with the Wii's, Penguin Mario came out much too dark in the game)
+    C = np.ones_like(C)
+    # (the Wii's samplers clamp; SMM2's mirror or repeat: a coordinate just past 1 (the hood's beak, v 1.017) then
+    # read the other edge of the texture: the beak came out blue in the game. Kept inside the texture.)
+    U = np.clip(U, 0.5 / 128, 1 - 0.5 / 128)
     idx = np.zeros((n, 4)); idx[:, 0] = sidx
     wt = np.zeros((n, 4)); wt[:, 0] = 1.0
     B.write_shape(fs, {'_p0': P, '_n0': N, '_c0': C, '_i0': idx, '_w0': wt, '_u0': U}, T)
@@ -109,10 +115,18 @@ def build(mario_raw):
     # -- head (the face shape; the eyes stay SMM2's)
     fs = B.shapes(M['MMH_model'])['player_head__mat_player_face']
     P, N, U, C, Bn, T = wii_vertices(W['PMH_model'], 'player_phead')
+    C = np.ones_like(C)
+    U = np.clip(U, 0.5 / 128, 1 - 0.5 / 128)
     B.write_shape(fs, {'_p0': P, '_n0': N, '_c0': C, '_u0': U}, T)
     log.append('head: %d vertices, %d triangles' % (len(P), len(T) // 3))
-    # -- textures
+    # -- the two materials clamp at the texture's edges, like the Wii's
     b = B.b
+    for mn, sn in (('MMB_model', 'polygon0'), ('MMH_model', 'player_head__mat_player_face')):
+        marr = B.q(M[mn] + 0x38)
+        mi = struct.unpack_from('<H', b, B.shapes(M[mn])[sn] + 0x52)[0]
+        samp = B.q(marr + 0xA8 * mi + 0x40)
+        b[samp:samp + 3] = bytes([2, 2, 2])
+    # -- textures
     bo = b.find(b'BNTX'); bs = struct.unpack_from('<I', b, bo + 0x1C)[0]
     t = bytearray(b[bo:bo + bs])
     nt = struct.unpack_from('<I', t, 0x24)[0]
