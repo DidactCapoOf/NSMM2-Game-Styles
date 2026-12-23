@@ -45,9 +45,9 @@ header.hero{background:linear-gradient(180deg,#3fa9f5,#7fd0ff);color:#0a2540;pad
     <div>
       <h1>NSMB Wii and NSMB DS styles for Super Mario Maker 2</h1>
       <p>A mod for Super Mario Maker 2 running on SMM2Recomp that adds two new styles under <b>Extra Game Styles</b>, next to 3D World: New Super Mario Bros. Wii and New Super Mario Bros. DS, each with its own graphics and, over time, its own power-ups and mechanics.</p>
-      <div class="big" id="pct">47%</div>
-      <div class="meter" aria-hidden="true"><i id="bar" style="width:47%"></i></div>
-      <small>Estimated overall progress, weighted by how much each part matters. Updated December 22, 2026 (evening).</small>
+      <div class="big" id="pct">26%</div>
+      <div class="meter" aria-hidden="true"><i id="bar" style="width:26%"></i></div>
+      <small>Estimated overall progress, weighted by how much each part matters (NSMB DS is half the project). Counted strictly: a part is done when it looks and plays like the original, not when its files are in. Updated December 23, 2026.</small>
     </div>
     <div class="shot"><img src="img/juego_terreno.webp" alt="Mario Maker 2 editor with NSMB Wii ground in a course" width="1400" height="895"></div>
   </div>
@@ -67,7 +67,7 @@ header.hero{background:linear-gradient(180deg,#3fa9f5,#7fd0ff);color:#0a2540;pad
 <section class="band">
   <div class="wrap">
     <h2 style="font-size:clamp(28px,3.6vw,40px)">Where it stands, part by part</h2>
-    <p style="max-width:44em">The ground and the technical base are well ahead. What it most needs to feel like NSMB Wii is everything that moves: enemies, items, Mario and the backgrounds.</p>
+    <p style="max-width:44em">The ground and the technical base are well ahead. NSMB Wii still needs most of what moves (Mario's power-ups, enemies that act like the Wii's, its own mechanics) and most backgrounds; NSMB DS has barely started.</p>
     <div class="parts" id="parts"></div>
   </div>
 </section>
@@ -178,19 +178,19 @@ figcaption{padding:10px 14px;font-size:15px}
 <script>
 {
 const parts=[
-  ['Technical base','Mod loader, hooks, one-time rebuild, in-game restart',80],
-  ['Style buttons','Switch from any style with a course reset; style not saved in courses yet',75],
-  ['NSMB Wii ground','10 themes, day and night, original pixels, inner corners',85],
-  ['Wii blocks and pipes','Original sharp pixels; colored pipes left',65],
-  ['Wii enemies and items','29 done; bosses, wings and a few enemies left',55],
-  ['Wii backgrounds','Grassland done, desert shown; 8 themes left',30],
-  ['Music and sounds','Music for every theme, garbled audio fixed; sound effects left',55],
-  ['Mario and power-ups','Penguin Suit part, model and belly slide; item and ice balls left',30],
-  ['Own parts palette','Wii icons in the wheel; new parts left',25],
-  ['NSMB DS','Graphics extracted, test upscales',4],
-  ['New mechanics','Hidden areas, Mini Mushroom, Ice Flower',2]
+  ['Technical base','Mod loader, hooks, one-time rebuild, in-game restart; style not saved in courses yet',70],
+  ['Style buttons','Wii button works from any style; DS button off for now',60],
+  ['NSMB Wii ground','10 themes, day and night; still checking odd shapes',75],
+  ['Wii blocks and pipes','Original sharp pixels; colored pipes left',55],
+  ['Wii enemies and items','29 with Wii looks, NSMBU behaviour; Wii-only enemies, bosses and wings left',35],
+  ['Wii backgrounds','Grassland done; desert hazy; 8 themes left',15],
+  ['Music and sounds','Wii music for every theme, not yet checked by ear; sound effects left',40],
+  ['Mario and power-ups','Penguin Suit part and belly slide; its model still broken; Mini Mushroom and Ice Flower left',15],
+  ['Own parts palette','Wii icons in the wheel; new parts left',10],
+  ['Wii mechanics','Rising ground, rotating platforms, dancing mushrooms, sand, quicksand, hidden areas',2],
+  ['NSMB DS','Graphics extracted, test upscales: half of the project, barely started',3]
 ];
-const weights=[8,6,12,6,18,8,8,10,6,12,6];
+const weights=[6,5,8,4,12,6,6,8,5,12,28];
 document.getElementById('parts').innerHTML=parts.map(p=>`<div class="row"><div><b>${p[0]}</b><span class="note">${p[1]}</span></div><div class="track"><i class="${p[2]>=100?'done':''}" style="width:${p[2]}%"></i></div><div class="n">${p[2]}%</div></div>`).join('');
 const tot=Math.round(parts.reduce((s,p,i)=>s+p[2]*weights[i],0)/weights.reduce((a,b)=>a+b,0));
 document.getElementById('pct').textContent=tot+'%';
