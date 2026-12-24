@@ -39,8 +39,11 @@ Comprobado en el juego:
     Preguntado a Diego qué significa "abajo en el infinito". `penguin_slide_hitbox=2` la aplana más.
   - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait): **confirmado** en el
     registro de Diego (24-12 15:19, 3 trajes "stays put").
-  - Textura: captura de Diego 24-12 15:19 (notas/capturas/pinguino_juego_2412.png): cuerpo y cara morados (ropa roja
-    de Mario teñida de azul). Agente → notas/textura_pinguino.md.
+  - Textura: captura de Diego 24-12 15:19: cuerpo y cara morados. Causa: triángulos del Wii en orden contrario → el
+    juego dibujaba el interior (notas/textura_pinguino.md). modelos.bin v4 (caras invertidas en penguin_model.py)
+    desplegado el 24-12 15:37 sin reiniciar (paso v3→v4 + v4 completo, recargando estilos.dll). Falta verlo.
+  - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
+    estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
   desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. dv_flat ya no vacía el
   archivo si mat_mode falla (devuelve el original).

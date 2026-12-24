@@ -34,11 +34,20 @@
 // The menu's five buttons and other screens get the same texture from their own calls: they are left alone.)
 #define LOGOSET_FN 0x70008b15f0ull
 #define LOGOSET_PANEL_LR 0x7001810300ull
+// (2026-12-24 tarde: main+0x6b58d0(dst, TextureView *view, 0) puts a texture view on a pane's texture slot; 101
+// callers. Probe + fix for the editor's side panel: its logo is not set through 0x8b15f0 when the style changes (no
+// call from 0x1810300, 0x18102a0 never runs), so it must take an existing view (a menu holder's holder+0x308, or the
+// BRTI's own view at BRTI+0x88). Calls whose view is one of the 5 boot logos are logged; with Wii/DS active, a call
+// with NSMBU's logo from outside the Game Style menu's builder (main+0x18c83a0..0x18c918c) gets the Wii/DS logo's view.)
+#define TEXAPPLY_FN 0x70006b58d0ull
+#define MENU_BUILD_LO 0x70018c83a0ull
+#define MENU_BUILD_HI 0x70018c9190ull
+#define LOGO_MGR_G 0x7002e53b18ull  // (global: the manager; [+0x68] the logo set: +0x638 count, +0x640 BRTI *[count])
 #define PANELUPD_FN 0x70018102a0ull  // (the side panel's logo update, through a vtable: +0x2cc dirty, +0x2c8 style)
 #define LOGOVIEW_FN 0x70008b1610ull  // (builds the pane's view from holder+0x28; the side panel calls it at main+0x1810304)
 #define LOGOVIEW_PANEL_LR 0x7001810308ull  // (style menu: puts the cursor on the current style's button)
 static const uint64_t HOOKS[] = {HILITE_FN, 0x70018c9280ull, 0x70018c9e30ull, APPLY_FN, FMT_FN, HEAP_FN, SETSTYLE_FN, DIALOG_FN,
-                                 COMMIT_FN, LOGOSET_FN, LOGOVIEW_FN, PANELUPD_FN};
+                                 COMMIT_FN, LOGOSET_FN, TEXAPPLY_FN};
 // Going to or from an extra style (NSMB Wii/DS, which are NSMBU inside) is done as two real style changes: first to
 // 3D World (the game asks "the course will be reset" and clears it, like for 3D World, and everything is unloaded),
 // then, by itself, from 3D World to the style asked for, with the variant's files in place (everything loads again).
@@ -803,6 +812,61 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);
     }
     (void)sp;
+    if (addr == TEXAPPLY_FN) {
+        uint64_t view = x[1];
+        if (!guest_ptr(view) || (view & 7)) return 0;
+        uint64_t mgr = R64(LOGO_MGR_G);
+        if (!guest_ptr(mgr)) return 0;
+        uint64_t set = R64(mgr + 0x68);
+        if (!guest_ptr(set)) return 0;
+        uint32_t cnt = R32(set + 0x638);
+        uint64_t arr = R64(set + 0x640);
+        if (cnt > 8 || !guest_ptr(arr)) return 0;
+        static int logged_set;
+        if (!logged_set) {
+            logged_set = 1;
+            for (uint32_t i = 0; i < cnt; i++) {
+                uint64_t b = R64(arr + 8 * i);
+                char nm[40] = "?";
+                uint64_t n = guest_ptr(b) ? R64(b + 0x60) : 0;
+                if (guest_ptr(n) && R16(n) < 39) memcpy(nm, (const void *)(uintptr_t)(n + 2), R16(n)), nm[R16(n)] = 0;
+                LOG("[estilos] logo set %u: BRTI %#llx '%s' view %#llx\n", i, (unsigned long long)b, nm,
+                    (unsigned long long)(guest_ptr(b) ? R64(b + 0x88) : 0));
+            }
+        }
+        int k = -1, kind = 0;
+        uint64_t hold = view - 0x308;
+        int hold_ok = guest_ptr(hold);
+        if (hold_ok && (view & 0xfff) < 0x308) {  // (holder+0x28 on another page than the view: is it readable?)
+            MEMORY_BASIC_INFORMATION mi;
+            hold_ok = VirtualQuery((void *)(uintptr_t)(hold + 0x28), &mi, sizeof mi) && mi.State == MEM_COMMIT &&
+                      !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+        }
+        for (uint32_t i = 0; i < cnt && k < 0; i++) {
+            uint64_t b = R64(arr + 8 * i);
+            if (!guest_ptr(b)) continue;
+            if (view == R64(b + 0x88)) k = (int)i, kind = 1;                       // (the BRTI's own view)
+            else if (hold_ok && R64(hold + 0x28) == b) k = (int)i, kind = 2;  // (a holder's view)
+        }
+        if (k < 0) return 0;
+        uint64_t lr = x[30];
+        int in_menu = lr >= MENU_BUILD_LO && lr < MENU_BUILD_HI;
+        int v = pending >= 0 ? pending : applied;
+        static int na;
+        if (na < 60 && ++na)
+            LOG("[estilos] pane view: lr main+%#llx dst %#llx view %#llx = logo %d (%s)%s, variant %d\n",
+                (unsigned long long)(lr - 0x7000000000ull), (unsigned long long)x[0], (unsigned long long)view, k,
+                kind == 1 ? "BRTI's view" : "holder", in_menu ? " [menu]" : "", v);
+        if (k != 3 || in_menu || v < 1 || v > 2) return 0;
+        uint64_t t = logo_for(v);
+        uint64_t wv = guest_ptr(t) ? R64(t + 0x88) : 0;
+        static int nf;
+        if (nf < 20 && ++nf)
+            LOG("[estilos] side panel: NSMBU's logo view %#llx -> %s view %#llx (BRTI %#llx)\n", (unsigned long long)view,
+                v == 1 ? "Wii" : "DS", (unsigned long long)wv, (unsigned long long)t);
+        if (guest_ptr(wv)) x[1] = wv;
+        return 0;
+    }
     if (addr == PANELUPD_FN) {
         static int np, nq;
         if (nq < 3 && ++nq) LOG("[estilos] side panel update called (obj %#llx)\n", (unsigned long long)x[0]);

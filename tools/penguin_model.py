@@ -108,6 +108,10 @@ def build(mario_raw):
     # (the Wii's samplers clamp; SMM2's mirror or repeat: a coordinate just past 1 (the hood's beak, v 1.017) then
     # read the other edge of the texture: the beak came out blue in the game. Kept inside the texture.)
     U = np.clip(U, 0.5 / 128, 1 - 0.5 / 128)
+    # (2026-12-24: the Wii's triangles go the other way round (front faces clockwise); SMM2 draws only the
+    # counter-clockwise ones, so the game showed the inside of the suit's back and of the hood: Penguin Mario came out
+    # purple and dark, lit from behind (Diego's capture 24-12 15:19). Each triangle reversed.)
+    T = np.asarray(T).reshape(-1, 3)[:, [0, 2, 1]].reshape(-1)
     idx = np.zeros((n, 4)); idx[:, 0] = sidx
     wt = np.zeros((n, 4)); wt[:, 0] = 1.0
     B.write_shape(fs, {'_p0': P, '_n0': N, '_c0': C, '_i0': idx, '_w0': wt, '_u0': U}, T)
@@ -117,6 +121,7 @@ def build(mario_raw):
     P, N, U, C, Bn, T = wii_vertices(W['PMH_model'], 'player_phead')
     C = np.ones_like(C)
     U = np.clip(U, 0.5 / 128, 1 - 0.5 / 128)
+    T = np.asarray(T).reshape(-1, 3)[:, [0, 2, 1]].reshape(-1)  # (the winding, as for the body)
     B.write_shape(fs, {'_p0': P, '_n0': N, '_c0': C, '_u0': U}, T)
     log.append('head: %d vertices, %d triangles' % (len(P), len(T) // 3))
     # -- the two materials clamp at the texture's edges, like the Wii's
