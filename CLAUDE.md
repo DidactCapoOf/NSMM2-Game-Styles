@@ -34,17 +34,19 @@ Comprobado en el juego:
   - Pose del Wii P_slip puesta en `M_slip` (modelos.bin v3, 21 registros). Diego la probó el 24-12: "más o menos
     funciona". Falta: caja de colisión plana al deslizarse (agente → notas/hitbox.md) y "arreglar sus texturas"
     (pedida captura de cerca a Diego).
-  - Caja de colisión baja al deslizarse (bit 3 de player+0x480, como agachado; techo bajo: sigue deslizando),
-    penguin.dll desplegado el 24-12 15:13, sin probar. `penguin_slide_hitbox=2` la aplana más.
-  - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait), desplegado el 24-12,
-    sin confirmar en el juego.
+  - Caja de colisión baja al deslizarse (bit 3 de player+0x480, como agachado), penguin.dll 24-12. Con lo de "techo
+    bajo" (bit 7 de +0x230c) Diego vio a Mario deslizarse sin fin (15:19): desactivado (`penguin_slide_ceiling=0`).
+    Preguntado a Diego qué significa "abajo en el infinito". `penguin_slide_hitbox=2` la aplana más.
+  - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait): **confirmado** en el
+    registro de Diego (24-12 15:19, 3 trajes "stays put").
+  - Textura: captura de Diego 24-12 15:19 (notas/capturas/pinguino_juego_2412.png): cuerpo y cara morados (ropa roja
+    de Mario teñida de azul). Agente → notas/textura_pinguino.md.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
   desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. dv_flat ya no vacía el
   archivo si mat_mode falla (devuelve el original).
 - Música Wii escrita (banco + streams); no comprobada de oído.
 
-Pendiente de confirmar con Diego: qué "textura del pingüino" sigue mal (dijo "intenta arreglar la textura del
-pingüino" el 23-12 a las 15:13, justo después de la versión 2).
+La textura que falla es el cuerpo y la cara morados (captura del 24-12).
 
 ## Tareas (en orden; marca [x] al terminar)
 
@@ -57,7 +59,7 @@ pingüino" el 23-12 a las 15:13, justo después de la versión 2).
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
    más tiempo con la interfaz: cuando el objeto se quede quieto, probarlo.
 2. [ ] Preguntar o mirar qué textura del pingüino falla, y arreglarla.
-3. [~] Pingüino: que el objeto se quede quieto en el suelo (desplegado, falta confirmarlo). Las máquinas del objeto ya están localizadas: tabla en
+3. [x] Pingüino: que el objeto se quede quieto en el suelo (confirmado el 24-12). Las máquinas del objeto ya están localizadas: tabla en
    mach+0x4258 y otra máquina en mach+0x2088 (`penguin_items.log`). Hay que distinguirlo del champiñón: hacer un
    nivel nuevo con champiñón y pingüino y comparar la vtable del dueño. Luego cambiar Move(2)→Wait(3) solo en el
    pingüino.

@@ -114,7 +114,8 @@ typedef struct {
 
 static PgPlayer pg_p[4];
 static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1;
-static int pg_slide_hitbox = 1;  // 0 off, 1 the crouch box while sliding, 2 lower still (FLAT_SCALE)
+static int pg_slide_hitbox = 1;
+static int pg_slide_ceiling = 0;  // (2026-12-24 15:19: on, Diego's Mario slid for ever: the "low ceiling" bit is not that; off until checked)  // 0 off, 1 the crouch box while sliding, 2 lower still (FLAT_SCALE)
 static long long pg_ini_mtime = -1;
 static unsigned pg_ticks;
 static FILE *pg_log;
@@ -138,6 +139,7 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_slide_pose=", 19)) pg_slide_pose = atoi(line + 19) != 0;
             else if (!strncmp(line, "penguin_still_item=", 19)) pg_still_item = atoi(line + 19) != 0;
             else if (!strncmp(line, "penguin_slide_hitbox=", 21)) pg_slide_hitbox = atoi(line + 21);
+            else if (!strncmp(line, "penguin_slide_ceiling=", 22)) pg_slide_ceiling = atoi(line + 22);
         }
         fclose(f);
     }
@@ -292,7 +294,7 @@ void penguin_step(uint64_t player) {
                     PGLOG("[penguin] belly slide stopped by a wall\n");
                     p->sliding = 0;
                 } else if (++p->slide_frames > SLIDE_HOLD && (p->target -= SLIDE_FRICTION) < SLIDE_START &&
-                           pg_slide_hitbox && hb_ceiling(player)) {
+                           pg_slide_ceiling && pg_slide_hitbox && hb_ceiling(player)) {
                     // (as in the Wii: lying under a ceiling too low to stand up, it keeps sliding at the slowest speed)
                     p->target = SLIDE_START;
                     if (!p->ceil_kept++) PGLOG("[penguin] belly slide kept going: a low ceiling over Mario\n");
@@ -472,7 +474,7 @@ static int hb_cc_register(uint64_t cc) {
 // standing state from cState_Slip become the crouch (which stays low by itself while the ceiling is there), and a
 // jump the crouch jump. Damage, death, pipes, doors and the rest pass untouched.
 static void hb_ceiling_redirect(uint64_t player, uint64_t *x) {
-    if (!pg_slide_hitbox) return;
+    if (!pg_slide_hitbox || !pg_slide_ceiling) return;
     PgPlayer *p = NULL;
     for (int i = 0; i < 4; i++) if (pg_p[i].player == player) p = &pg_p[i];
     if (!p || !p->penguin || LD32(player + PG_STATE) != ST_SLIP || !(LD32(player + PG_GROUND) & 1) || !hb_ceiling(player))
