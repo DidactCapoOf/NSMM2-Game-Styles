@@ -99,7 +99,9 @@ Comprobado en el juego:
    registra en mods-code\rueda.log, gancho main+0x19128e0 "poner pieza en icono"). Falta: abrir la rueda de Items
    y leer rueda.log; luego probar notas/rueda_pagina.dll (Av Pág/Re Pág, Flor de hielo y Minichampiñón).
 5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.) Pradera: pilares
-   con la mitad estirada (Diego 18:48) → agente, notas/fondos.md "pradera".
+   con la mitad estirada (Diego 18:48). Causa: UV del Wii (repetidas) recortadas a 0..1 en anfitriones unorm16 +
+   caras delantera/trasera a la misma profundidad. Arreglado en dv_wii.py (bake_region, ZK); WW/WU_DV_plain subidos
+   24-12 18:58; se ve al reiniciar con el Wii activo.
 5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
    (notas/rendimiento.md). Desplegado 16:06: penguin sin el gancho de colisiones (solo con slide_hitbox=2) y
    contadores de llamadas por gancho en mods-code\perf.log cada 10 s. perf.log (18:48): los ganchos suman <1000

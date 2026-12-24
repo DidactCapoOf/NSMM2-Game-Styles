@@ -35,6 +35,7 @@ GROUP_Z = {}   # group -> (z min, z max) of its triangles
 LAYER_GROUP = {}  # id(positions array) -> group (the index of its Wii model in ids)
 Z_FRONT, Z_BACK = 479.0, -512.0
 TILES = (-720.0, 0.0, 720.0)           # (the Wii background repeats every 720 units)
+ZK = 1.0                               # (world units of depth per Wii z unit inside one object)
 
 
 def depth(z, group=None):
@@ -50,6 +51,12 @@ def place(P, zref=None, drange=None, group=None):
     # (one depth per Wii object (its mean z): its shape stays flat and undistorted; the Wii's ground strips are
     # slanted in z and came out as thin tilted lines, 2026-12-22 in the game)
     d = depth(P[:, 2] if zref is None else np.full(len(P), zref), group)
+    if zref is not None:
+        # (2026-12-24 18:48: the Wii's pillars are real half cylinders (z 111..205), drawn by the Wii with its depth
+        # buffer; flattened to one depth, their front and back faces fought (the dotted noise and the saw teeth at the
+        # pillars' edges in Diego's capture). Each vertex keeps its own small depth offset (Wii units -> world units,
+        # ZK), and its x and y are spread by its own depth, so the place on the screen stays exactly the same.)
+        d = d + (zref - P[:, 2]) * ZK
     if drange is not None:  # (kept in the host's own depths: its material's fog is made for them, 2026-12-22)
         d = np.clip(d, *drange)
     s = 2 * TAN_H * d / WII_W
@@ -81,6 +88,51 @@ def wii_layers(ids):
     return out, tex
 
 
+def wii_wraps(ids):
+    """{texture: (wrap s, wrap t)} as the Wii materials use them (0 clamp, 1 repeat, 2 mirror; MDL0 texture
+    references, +0x18/+0x1C)."""
+    out = {}
+    for n in ids:
+        d = open(WII + n + '.arc', 'rb').read()
+        if d[:1] == b'\x11':
+            d = wii_tex.lz11(d)
+        br = wii_tex.u8_files(d)[f'/g3d/{n}.brres']
+        for mn, mo in mdl0.brres_group(br, '3DModels(NW4R)').items():
+            m = mdl0.Model(br, mo)
+            if not m.secs[11]:
+                continue
+            for tname, o in mdl0.group(br, m.secs[11]):
+                for k in range(mdl0.be('I', br, o)[0]):
+                    _mo, lo = mdl0.be('ii', br, o + 4 + 8 * k)
+                    out.setdefault(tname, mdl0.be('II', br, o + lo + 0x18))
+    return out
+
+
+def bake_region(img, wrap, u0, u1, v0, v1, W, H):
+    """The part [u0,u1] x [v0,v1] of a Wii texture as the Wii draws it (its own wrap modes), as one W x H picture:
+    for hosts whose UVs are stored normalized (unorm/snorm: no value outside 0..1 or -1..1 survives)."""
+    a = np.asarray(img.convert('RGBA'), np.float32)
+    th, tw = a.shape[:2]
+    SS = 2
+    uu = u0 + (np.arange(W * SS) + 0.5) / (W * SS) * (u1 - u0)
+    vv = v0 + (np.arange(H * SS) + 0.5) / (H * SS) * (v1 - v0)
+    def idx(c, n, mode):
+        c = np.floor(c).astype(np.int64)
+        if mode == 1:
+            return c % n
+        if mode == 2:
+            p = c % (2 * n)
+            return np.where(p < n, p, 2 * n - 1 - p)
+        return np.clip(c, 0, n - 1)
+    x = uu * tw - 0.5; y = vv * th - 0.5
+    x0 = np.floor(x); y0 = np.floor(y); fx = (x - x0)[None, :, None]; fy = (y - y0)[:, None, None]
+    xa, xb = idx(x0, tw, wrap[0]), idx(x0 + 1, tw, wrap[0])
+    ya, yb = idx(y0, th, wrap[1]), idx(y0 + 1, th, wrap[1])
+    r = (a[ya][:, xa] * (1 - fx) + a[ya][:, xb] * fx) * (1 - fy) + (a[yb][:, xa] * (1 - fx) + a[yb][:, xb] * fx) * fy
+    im = Image.fromarray(np.clip(r, 0, 255).astype(np.uint8), 'RGBA')
+    return im.resize((W, H), Image.LANCZOS)
+
+
 def sky_image(tex, w, h):
     """The Wii sky (an 8x512 intensity ramp the material tints blue) as colours."""
     a = np.asarray(tex.convert('L').resize((w, h), Image.LANCZOS)).astype(np.float32) / 255
@@ -108,6 +160,7 @@ def build(theme, ids, plan):
     nt = struct.unpack_from('<I', t, 0x24)[0]
     tidx = {bntx_any.info(t, i)['name']: i for i in range(nt)}
     layers, wtex = wii_layers(ids)
+    wraps = wii_wraps(ids)
     log = []
     used = set()
     for wname, (host, tiles) in plan.items():
@@ -141,6 +194,29 @@ def build(theme, ids, plan):
         else:
             img = wtex[names[0]]
             tw, th = img.size
+        # (2026-12-24 18:48, Diego: "el fondo del mapa está mal": the green and blue pillars came out half flat and
+        # smeared. Their hosts (mountain__mt_ishi_a, mt_ishi_a2, mountain22__DV_ishi_01) store UVs as unorm16, so
+        # the Wii's UVs (u -0.5..4.2, v -0.9..1.4, repeated by the Wii) were clamped to 0..1 when written; and
+        # DV_ishi_01's sampler is clamp too. For such hosts the part of the Wii texture the triangles use is baked,
+        # with the Wii's own wrap modes, into the host texture, the UVs mapped into 0..1, the sampler set to clamp.)
+        ufmt = B.fvtx(sh)['attrs']['_u0'][0] & 0xFF
+        lo_ok = -1.0 if ufmt == 2 else 0.0
+        bake = None
+        if len(names) == 1 and ufmt in (1, 2):
+            us = np.concatenate([u.reshape(-1, 2) for nm_, p_, u, c_ in layers if nm_ == names[0]])
+            u0, v0 = us.min(0); u1, v1 = us.max(0)
+            if u0 < lo_ok - 1e-4 or v0 < lo_ok - 1e-4 or u1 > 1 + 1e-4 or v1 > 1 + 1e-4:
+                bake = (u0, u1, v0, v1)
+        if bake is not None:
+            u0, u1, v0, v1 = bake
+            big = bake_region(img, wraps.get(names[0], (1, 1)), u0, u1, v0, v1, W, H)
+            uvmap[names[0]] = (lambda u, u0=u0, v0=v0, du=u1 - u0, dv=v1 - v0: (u - [u0, v0]) / [du, dv])
+            mi_s = struct.unpack_from('<H', b, sh + 0x52)[0]
+            samp = B.q(marr + 0xA8 * mi_s + 0x40)
+            b[samp:samp + 2] = bytes([2, 2])
+            log.append(f'  {names[0]}: UVs u {u0:.2f}..{u1:.2f} v {v0:.2f}..{v1:.2f} baked (wrap {wraps.get(names[0])}), '
+                       f'host UVs normalized, sampler clamp')
+        elif len(names) == 1:
             # (a smaller Wii texture tiled in the host's, its UVs scaled by the same amount: repeating still works)
             rx, ry = max(1, W // tw), max(1, H // th)
             tile = img.resize((W // rx, H // ry), Image.LANCZOS)
