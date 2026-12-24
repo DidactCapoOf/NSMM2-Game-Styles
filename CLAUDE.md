@@ -25,7 +25,8 @@ Comprobado en el juego:
   - Niebla: está en `romfs/Env/Cmn_DV.szs` (no en el DV). `tools/env_nofog.py` la quita en desierto, agua y bosque;
     estilos.dll cambia `Env\Cmn_DV.szs` por `WW_Cmn_DV.szs` con el Wii (24-12).
   - Probado el 24-12: desierto (pirámide Wii, como el render) y agua (corales Wii, algo oscura) bien. Bosque: es el
-    del Wii pero muy oscuro y azulado (agente → notas/fondos.md).
+    del Wii pero muy oscuro y azulado: era la luz (mt_background está iluminado y las luces no le llegan).
+    Arreglo FLAT_LIGHT en env_nofog.py subido el 24-12 15:20, falta reiniciar y verlo.
   - Subterráneo y nieve: reconstruidos, sin probar. Cielo y barco volador: fondo de la U.
 - Pingüino (forma 13 = Superbellota):
   - Modelo del Wii con colores blancos de vértice y UV recortadas: el pico y la nariz salen bien desde el 23-12.

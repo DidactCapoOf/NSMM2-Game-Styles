@@ -19,6 +19,12 @@ ORIG = '/mnt/user-data/uploads/Juegos/Mario Maker Mod/SMM2Recomp-windows-x86_64/
 NOFOG = {'baseset/dv_desert.baglenv': ('FogY', 'FogZ'),
          'baseset/dv_water.baglenv': ('FogY', 'FogZ'),
          'baseset/dv_woods.baglenv': ('FogY', 'FogZ')}
+# (2026-12-24 afternoon) The forest's backdrop material (mt_background, like every material of WU_DV_woods) is lit
+# (enable_diffuse 1) and its normal faces the camera, (0,0,1), away from both directional lights of dv_woods (they
+# point towards +z): only the hemisphere light reached it, dark blue (0,.16,.38) x 0.5, so the Wii forest came out
+# dark teal in the game. Here: both directional lights at intensity 0 and the hemisphere white on both sides at 1.0,
+# so the picture is lit evenly, whatever its normal, and shows its own colours.
+FLAT_LIGHT = {'baseset/dv_woods.baglenv'}
 
 
 def build(orig_szs):
@@ -55,6 +61,27 @@ def build(orig_szs):
                 w = struct.unpack_from('<I', f, pa + 4)[0]
                 struct.pack_into('<I', outer, gpos + fpos + pa + 4, (w & 0xff000000) | ((z - pa) // 4))
             log.append(f'{fn} {kind}: colour {tuple(round(x, 2) for x in col[4][:3])} alpha {old:.2f} -> 0')
+    for fn in FLAT_LIGHT:
+        f = inner[fn]
+        fpos = genvb.find(f)
+        P = aamp.parse(f)
+        cur, objs = None, {}
+        for e in P:
+            if e[0] == 'O': cur = e[2]
+            elif e[0] == 'P' and cur: objs.setdefault(cur, {})[e[2]] = e
+        def point(e, want):  # (the parameter is pointed at data further on that already holds these bytes)
+            pa = e[6]
+            z = next(a for a in range(pa + 8, len(f) - len(want) + 1, 4) if f[a:a + len(want)] == want)
+            w = struct.unpack_from('<I', f, pa + 4)[0]
+            struct.pack_into('<I', outer, gpos + fpos + pa + 4, (w & 0xff000000) | ((z - pa) // 4))
+        for o, p in objs.items():
+            kind = p.get('0x5e237e06', (0,) * 5)[4]
+            if kind in ('Main', 'Fill'):
+                point(p['Intensity'], struct.pack('<f', 0.0)); log.append(f'{fn} {kind}: intensity {p["Intensity"][4]:.2f} -> 0')
+            elif kind == 'Hemi':
+                for k in ('0x7aa2ffaa', '0x287bd3a0'):
+                    point(p[k], struct.pack('<4f', 1, 1, 1, 1))
+                point(p['Intensity'], struct.pack('<f', 1.0)); log.append(f'{fn} Hemi: white both sides, intensity 1')
     c = yaz0_compress(bytes(outer), align=struct.unpack_from('>I', orig_szs, 8)[0])
     assert yaz0(c) == bytes(outer)
     assert len(c) <= len(orig_szs), (len(c), len(orig_szs))
