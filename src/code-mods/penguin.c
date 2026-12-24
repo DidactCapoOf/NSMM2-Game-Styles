@@ -413,11 +413,39 @@ void penguin_step(uint64_t player) {
 // (v5) the acorn item plays its model's "wait" animation (main+0x1355cf0, slot 0x600 of ItemMusasabi's vtable; the
 // mushroom's is main+0x1354a80): the NSMBU acorn's idle spin. The Penguin Suit stands still, as in the Wii.
 #define ITEM_WAIT_ANIM 0x7001355cf0ull
+// (2026-12-24 perf) the collision register main+0xe288d0 (every actor's hitboxes, every frame) is hooked only with
+// penguin_slide_hitbox=2, the one setting that uses it: with 1 the hook only cost time on every enemy's boxes.
+static int pg_ini_int(const char *key, int def) {
+    FILE *f = fopen(pg_ini(), "r");
+    if (!f) return def;
+    char line[512]; size_t n = strlen(key); int v = def;
+    while (fgets(line, sizeof line, f)) if (!strncmp(line, key, n) && line[n] == '=') v = atoi(line + n + 1);
+    fclose(f);
+    return v;
+}
 PG_EXPORT int mod_hook_list(uint64_t *out, int max) {
-    static const uint64_t H[] = {CHANGE_STATE, CC_REGISTER, GLIDE_CHECK, ITEM_WAIT_ANIM};
     int n = 0;
-    for (; n < (int)(sizeof H / sizeof H[0]) && n < max; n++) out[n] = H[n];
+    const uint64_t H[] = {CHANGE_STATE, GLIDE_CHECK, ITEM_WAIT_ANIM, CC_REGISTER};
+    int count = pg_ini_int("penguin_slide_hitbox", 1) >= 2 ? 4 : 3;
+    for (; n < count && n < max; n++) out[n] = H[n];
     return n;
+}
+// ---- (2026-12-24 perf) calls per second of each hook, every 10 s in mods-code\\perf.log (Diego: red Koopas, 35 fps)
+static volatile LONG64 perf_n[4];
+static ULONGLONG perf_t0;
+static void perf_tick(void) {
+    ULONGLONG now = GetTickCount64();
+    if (!perf_t0) { perf_t0 = now; return; }
+    if (now - perf_t0 < 10000) return;
+    double s = (now - perf_t0) / 1000.0;
+    FILE *f = fopen("mods-code\\perf.log", "a");
+    if (f) {
+        fprintf(f, "[penguin] calls/s: changeState %.0f  glide %.0f  item_wait %.0f  cc_register %.0f\n",
+                perf_n[0] / s, perf_n[1] / s, perf_n[2] / s, perf_n[3] / s);
+        fclose(f);
+    }
+    for (int i = 0; i < 4; i++) perf_n[i] = 0;
+    perf_t0 = now;
 }
 // ---- (2026-12-22, finding the items' states) every actor's state machine goes through this changeState: the first
 // time a state table is seen, its state names go to mods-code\estados.log, and each table's first transitions with
@@ -597,6 +625,7 @@ static int item_wait_anim(uint64_t *x) {
 static int pg_change_state(uint64_t *x);
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
+    perf_n[addr == CHANGE_STATE ? 0 : addr == GLIDE_CHECK ? 1 : addr == ITEM_WAIT_ANIM ? 2 : 3]++;
     if (addr == CC_REGISTER) return hb_cc_register(x[0]);
     if (addr == GLIDE_CHECK) return glide_check(x);
     if (addr == ITEM_WAIT_ANIM) return item_wait_anim(x);
@@ -683,4 +712,4 @@ static int pg_change_state(uint64_t *x) {
 
 // ---- the mod host's entry points
 PG_EXPORT void mod_init(void) { pg_loaded = 0; memset(pg_p, 0, sizeof pg_p); }
-PG_EXPORT void mod_player_frame(uint64_t player) { penguin_step(player); }
+PG_EXPORT void mod_player_frame(uint64_t player) { perf_tick(); penguin_step(player); }

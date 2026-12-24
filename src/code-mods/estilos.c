@@ -806,7 +806,28 @@ static uint64_t logo_for(int v) {
     return logo_brti[v];
 }
 
+// ---- (2026-12-24 perf) calls per second of each hook, every 10 s in mods-code\\perf.log (Diego: red Koopas, 35 fps)
+static volatile LONG64 perf_n[16];
+static ULONGLONG perf_t0;
+static void perf_count(uint64_t addr) {
+    unsigned n = sizeof HOOKS / sizeof HOOKS[0];
+    for (unsigned i = 0; i < n && i < 16; i++) if (HOOKS[i] == addr) { perf_n[i]++; break; }
+    ULONGLONG now = GetTickCount64();
+    if (!perf_t0) { perf_t0 = now; return; }
+    if (now - perf_t0 < 10000) return;
+    double s = (now - perf_t0) / 1000.0;
+    FILE *f = fopen("mods-code\\perf.log", "a");
+    if (f) {
+        fprintf(f, "[estilos] calls/s:");
+        for (unsigned i = 0; i < n && i < 16; i++) fprintf(f, "  main+%#llx %.0f", (unsigned long long)(HOOKS[i] - 0x7000000000ull), perf_n[i] / s);
+        fprintf(f, "\n");
+        fclose(f);
+    }
+    for (int i = 0; i < 16; i++) perf_n[i] = 0;
+    perf_t0 = now;
+}
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
+    perf_count(addr);
     if (bg_retry_v >= 0 && GetTickCount64() >= bg_retry_at) {  // (the music bank asked for again, see bg_main)
         LONG v = InterlockedExchange(&bg_retry_v, -1);
         if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);

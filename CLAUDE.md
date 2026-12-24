@@ -90,10 +90,12 @@ Comprobado en el juego:
    hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
    notas/rueda_proto.c (solo registra) abriendo la rueda de Items.
 5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.)
-5c. [ ] Rendimiento: con Koopas rojos del Wii cae a ~35 fps con tirones (Diego 15:58; ~21000 draws). Agente →
-   notas/rendimiento.md.
-5b. [ ] Terreno: poca resolución y costuras entre piezas; ? y ladrillo más bonitos (Diego 15:48). Agente →
-   notas/terreno.md.
+5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
+   (notas/rendimiento.md). Desplegado 16:06: penguin sin el gancho de colisiones (solo con slide_hitbox=2) y
+   contadores de llamadas por gancho en mods-code\perf.log cada 10 s. Leer perf.log tras jugar con Koopas.
+5b. [~] Terreno: costuras (escalado con vecinos inventados) arregladas con vecinos reales + hq3x/hq4x; ? y ladrillo
+   redibujados (Real-ESRGAN) en Normal/Dark/Yogan (notas/terreno.md, tools/auto_wii.py). Desplegado 24-12 16:10
+   (20 WW_Field + 3 FieldAnime); se activa cambiando a NSMBU y volviendo al Wii. Falta verlo en el juego.
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
 7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.

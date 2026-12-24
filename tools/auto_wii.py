@@ -65,8 +65,25 @@ _cache = {}
 # The user wants the original pixels, not AI-redrawn ones: the "x4 upscale" is a plain bilinear resize (as the Wii's
 # own texture filtering would magnify them).
 NO_AI = True
+_ESR_RUN = upscale.run  # (the real network, kept for the blocks)
+
+
+def hq_up(img, n=4):
+    """(2026-12-24) Pixel-art scaling (hqx) of the Wii pixels: their own shapes, sharp, nothing redrawn; the alpha
+    through the same filter (as grey), so the grass tips keep their outline. Diego, 2026-12-24: the bilinear x4 was
+    blurry ("poca resolución")."""
+    import hqx
+    a = np.asarray(img.convert('RGBA'))
+    rgb = Image.fromarray(upscale.bleed(a), 'RGB')
+    al = Image.fromarray(a[..., 3], 'L')
+    f = {2: hqx.hq2x, 3: hqx.hq3x, 4: hqx.hq4x}[n]
+    c = f(rgb).convert('RGBA')
+    c.putalpha(f(Image.merge('RGB', (al, al, al))).split()[0])
+    return c
+
+
 if NO_AI:
-    upscale.run = lambda model, img: img.resize((img.width * 4, img.height * 4), Image.BILINEAR)
+    upscale.run = lambda model, img: hq_up(img, 4)
 
 
 def up32(img32):
@@ -261,24 +278,29 @@ _upctx = {}
 
 
 def up_ctx(c24, roles, f, var):
-    """24 px cell -> 64 px, upscaled inside a 3x3 block of what would be around it (the same cell left and right,
-    fill above / below a closed side, nothing past an open one), so that neighbouring cells join without a seam."""
-    key = (c24.tobytes(), f['T'], f['B'], f['L'], f['R'])
+    """24 px cell -> 64 px, scaled inside a 3x3 block of the Wii cells that normally sit around it (across a closed
+    side: the neighbour of the same row/column type, e.g. top next to top, fill under top; nothing past an open
+    side), hq3x, centre 72 px -> 64. (2026-12-24: the old context, the same cell left and right and plain fill above
+    and below, plus the bilinear x4, left a light line at every cell edge: Diego's "mal continuados".)"""
+    key = (c24.tobytes(), f['T'], f['B'], f['L'], f['R'], var % 12)
     if key not in _upctx:
-        fill = roles['fill'][0].convert('RGBA')
         m = Image.new('RGBA', (72, 72), (0, 0, 0, 0))
-        for dx in (0, 1, 2):
-            m.alpha_composite(c24.convert('RGBA'), (dx * 24, 24))
-            if not f['T']:
-                m.alpha_composite(fill, (dx * 24, 0))
-            if not f['B']:
-                m.alpha_composite(fill, (dx * 24, 48))
-        if f['L']:
-            m.paste((0, 0, 0, 0), (0, 0, 24, 72))
-        if f['R']:
-            m.paste((0, 0, 0, 0), (48, 0, 72, 72))
-        u = upscale.run(MODEL, m)  # 288 x 288
-        _upctx[key] = u.crop((96, 96, 192, 192)).resize((64, 64), Image.LANCZOS)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if (dx == -1 and f['L']) or (dx == 1 and f['R']) or (dy == -1 and f['T']) or (dy == 1 and f['B']):
+                    continue
+                if dx == 0 and dy == 0:
+                    c = c24
+                else:
+                    g = dict(f)
+                    if dx:
+                        g['L'] = g['R'] = False
+                    if dy:
+                        g['T'] = g['B'] = False
+                    c = cell24(roles, g, var + dx + dy)
+                m.alpha_composite(c.convert('RGBA'), ((dx + 1) * 24, (dy + 1) * 24))
+        u = hq_up(m, 3)  # 216 x 216
+        _upctx[key] = u.crop((72, 72, 144, 144)).resize((64, 64), Image.LANCZOS)
     return _upctx[key]
 
 
@@ -342,7 +364,7 @@ def convert_theme(theme, plan):
     for col, (cc, rr) in BLOCKS.items():
         cell = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
         raw = cts.crop((cc * 32, rr * 32, cc * 32 + 32, rr * 32 + 32))
-        cell.paste(block_px(raw) if col != 7 else up32(raw).resize((64, 64), Image.LANCZOS), (0, 0))
+        cell.paste(block_hd(raw) if col != 7 else up32(raw).resize((64, 64), Image.LANCZOS), (0, 0))
         out.paste(cell, (col * 64, 0))
     return src, out
 
@@ -372,6 +394,18 @@ def sheet(rows_imgs, path):
     S.resize((S.width // 2, S.height // 2), Image.LANCZOS).save(path)
 
 
+def block_hd(cell32):
+    """(2026-12-24) Diego: the ? and brick blocks "se ven feos" (the sharp 24 px look, block_px). The Wii tile drawn
+    again at SMM2's size by Real-ESRGAN (anime model), its own 4 px border as context: the same block, clean edges."""
+    c = _ESR_RUN(MODEL, cell32.convert('RGBA')).crop((16, 16, 112, 112)).resize((64, 64), Image.LANCZOS)
+    # (64 colours, no dithering: looks the same, and the block packs must stay within NSMBU's file size: estilos.dll
+    # copies them over only at exactly the original size, zero-padded; the network's fine noise made them too big)
+    a = c.split()[3]
+    c = c.convert('RGB').quantize(64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert('RGBA')
+    c.putalpha(a)
+    return c
+
+
 def block_px(cell32):
     """The look the user chose on 2026-12-22 (option 2): the Wii tile's own 24 pixels, sharp (nearest x8, then
     averaged down to 64), its own corners, nothing rounded."""
@@ -393,9 +427,9 @@ def anime_frames(common):
     fs = arc_files(common)
     hat = wii_tex.tileset_image(fs['/BG_tex/hatena_anime.bin'], 32).convert('RGBA')
     blk = wii_tex.tileset_image(fs['/BG_tex/block_anime.bin'], 32).convert('RGBA')
-    H = [block_px(hat.crop((0, k * 32, 32, k * 32 + 32))) for k in range(16)]
+    H = [block_hd(hat.crop((0, k * 32, 32, k * 32 + 32))) for k in range(16)]
     nb = blk.height // 32
-    B = [block_px(blk.crop((0, k * 32, 32, k * 32 + 32))) for k in range(nb)]
+    B = [block_hd(blk.crop((0, k * 32, 32, k * 32 + 32))) for k in range(nb)]
     ts = tileset(common)
     coin = up32(ts.crop((30 * 32, 0, 31 * 32, 32))).resize((64, 64), Image.LANCZOS)
     a = np.asarray(coin)[..., 3] > 40; ys, xs = np.nonzero(a)
