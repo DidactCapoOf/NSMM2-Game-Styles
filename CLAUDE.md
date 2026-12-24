@@ -48,7 +48,8 @@ Comprobado en el juego:
     penguin_item_spin. Diego 15:58 con v5: "sigue cayendo infinitamente" (3.er intento → agente v6, analizar el
     update de Fall antes de tocar nada; registro por fotograma en el aire). v6 desplegada 16:04: el registro de
     Diego era de antes de recargar v5 (Mario ya colgado por v4); v6 = v5 + registros + penguin_unstick. Probar con
-    una caída nueva (Make → Play).
+    una caída nueva (Make → Play). **Registro de Diego (18:48): todas las caídas aterrizan** (también los saltos desde
+    el deslizamiento, estado 7 → 8). Falta que Diego lo confirme de palabra.
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -77,6 +78,9 @@ Comprobado en el juego:
    estilo. Arreglado (solo filtra si el Wii ya es el estilo actual), desplegado 24-12 15:50, sin probar.
    Enfoque 3 listo en /mnt/user-data/outputs/subir/logo3/ (texturas.bin 24 reg., LayoutEdit.pack →
    mods\nsmb_estilos\romfs\Pack\, estilos.dll). Subir los tres y reiniciar; pedido permiso a Diego (15:55).
+   Diego 18:48: "seleccioné NSMBU pero pone el del Wii". Registro: el último clic fue en el botón del Wii; con el Wii
+   activo el menú resalta NSMBU (HILITE main+0x18caea0 usa editor+0x16c4 = 3 y [m+0x2a8][3]; solo hay 5 objetivos, el
+   Wii no tiene) y el panel muestra el logo de la U → parece NSMBU. Preguntado si salió el aviso al pulsar NSMBU.
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
@@ -89,10 +93,12 @@ Comprobado en el juego:
 4. [ ] Segunda página en la rueda de objetos (pedido el 23-12). La rueda admite 12 y Items usa 10: caben Flor de
    hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
    notas/rueda_proto.c (solo registra) abriendo la rueda de Items.
-5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.)
+5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.) Pradera: pilares
+   con la mitad estirada (Diego 18:48) → agente, notas/fondos.md "pradera".
 5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
    (notas/rendimiento.md). Desplegado 16:06: penguin sin el gancho de colisiones (solo con slide_hitbox=2) y
-   contadores de llamadas por gancho en mods-code\perf.log cada 10 s. Leer perf.log tras jugar con Koopas.
+   contadores de llamadas por gancho en mods-code\perf.log cada 10 s. perf.log (18:48): los ganchos suman <1000
+   llamadas/s → los mods NO son la causa. Siguiente: probar el mismo nivel en NSMBU sin el Wii / sin mods.
 5b. [~] Terreno: costuras (escalado con vecinos inventados) arregladas con vecinos reales + hq3x/hq4x; ? y ladrillo
    redibujados (Real-ESRGAN) en Normal/Dark/Yogan (notas/terreno.md, tools/auto_wii.py). Desplegado 24-12 16:10
    (20 WW_Field + 3 FieldAnime); se activa cambiando a NSMBU y volviendo al Wii. Falta verlo en el juego.
