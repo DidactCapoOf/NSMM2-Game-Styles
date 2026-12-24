@@ -28,7 +28,14 @@ Comprobado en el juego:
 - Pingüino (forma 13 = Superbellota):
   - Modelo del Wii con colores blancos de vértice y UV recortadas: el pico y la nariz salen bien desde el 23-12.
   - Deslizamiento sobre la barriga: dura unos 100 fotogramas y frena solo (`penguin.dll`).
-  - Pose del Wii P_slip puesta en `M_slip` (modelos.bin v3, 21 registros), en memoria; **sin verlo aún en el juego**.
+  - Pose del Wii P_slip puesta en `M_slip` (modelos.bin v3, 21 registros). Diego la probó el 24-12: "más o menos
+    funciona". Falta: caja de colisión plana al deslizarse (agente → notas/hitbox.md) y "arreglar sus texturas"
+    (pedida captura de cerca a Diego).
+  - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait), desplegado el 24-12,
+    sin confirmar en el juego.
+- Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
+  desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. Pendiente: dv_flat sale
+  vacío si falla mat_mode.
 - Música Wii escrita (banco + streams); no comprobada de oído.
 
 Pendiente de confirmar con Diego: qué "textura del pingüino" sigue mal (dijo "intenta arreglar la textura del
@@ -36,10 +43,14 @@ pingüino" el 23-12 a las 15:13, justo después de la versión 2).
 
 ## Tareas (en orden; marca [x] al terminar)
 
-1. [ ] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). Si no se aplica hasta
-   reiniciar, reiniciar (Diego permitió crear un nivel nuevo de pruebas).
+0. [ ] **Estilos independientes** (pedido 24-12 14:50): con el Wii activo, el botón de NSMBU del menú muestra el logo
+   del Wii (sale duplicado). Cada estilo debe verse y cargar por sí solo. Investigando: agente → notas/estilo_independiente.md.
+1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
+   los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
+   (Diego permitió uno nuevo) tiene 2 pingüinos junto a la salida y suelo hacia la derecha con un hueco. No perder
+   más tiempo con la interfaz: cuando el objeto se quede quieto, probarlo.
 2. [ ] Preguntar o mirar qué textura del pingüino falla, y arreglarla.
-3. [ ] Pingüino: que el objeto se quede quieto en el suelo. Las máquinas del objeto ya están localizadas: tabla en
+3. [~] Pingüino: que el objeto se quede quieto en el suelo (desplegado, falta confirmarlo). Las máquinas del objeto ya están localizadas: tabla en
    mach+0x4258 y otra máquina en mach+0x2088 (`penguin_items.log`). Hay que distinguirlo del champiñón: hacer un
    nivel nuevo con champiñón y pingüino y comparar la vtable del dueño. Luego cambiar Move(2)→Wait(3) solo en el
    pingüino.

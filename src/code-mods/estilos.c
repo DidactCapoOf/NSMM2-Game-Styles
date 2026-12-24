@@ -483,7 +483,10 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
         for (int k = 0; k < ps->tp[i].nat; k++) {
             TexPatch *t = &ps->tp[i];
             uint8_t *a = t->at[k];
-            if (memcmp(a, t->o, t->len) && memcmp(a, t->n, t->len)) {
+            MEMORY_BASIC_INFORMATION mi;  // (a page the game has given back: not read at all)
+            int alive = VirtualQuery(a, &mi, sizeof mi) && mi.State == MEM_COMMIT &&
+                        !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (uint8_t *)mi.BaseAddress + mi.RegionSize >= a + t->len;
+            if (!alive || (memcmp(a, t->o, t->len) && memcmp(a, t->n, t->len))) {
                 t->at[k--] = t->at[--t->nat], gone++, ps->searched = 0;
                 continue;
             }
@@ -535,7 +538,8 @@ static void mark_write(const char *dir, int v) {
 }
 static CRITICAL_SECTION bg_cs;
 static int bg_init;
-static volatile LONG bg_want = -1, bg_running;
+static volatile LONG bg_want = -1, bg_running, bg_retry_v = -1;
+static volatile ULONGLONG bg_retry_at;
 static const char *bg_dir;
 static DWORD WINAPI bg_main(LPVOID unused) {
     (void)unused;
@@ -547,10 +551,12 @@ static DWORD WINAPI bg_main(LPVOID unused) {
         tex_to((int)v, bg_dir);
         LeaveCriticalSection(&bg_cs);
         // (at boot the bank is loaded some seconds after this mod: asked again until it is there, 2026-12-22)
+        // (asked again 4 s later from a hook of the game, not by sleeping here: a sleeping thread of this DLL
+        // crashes the game if the DLL is reloaded meanwhile, review of 2026-12-24)
         static int tries;
         if (deferred && tries++ < 60) {
-            Sleep(4000);
-            InterlockedCompareExchange(&bg_want, v, -1);
+            bg_retry_at = GetTickCount64() + 4000;
+            InterlockedExchange(&bg_retry_v, v);
         } else if (!deferred) tries = 0;
     }
     InterlockedExchange(&bg_running, 0);
@@ -587,7 +593,7 @@ static void recheck_memory(void) {
                 !memcmp(a, ps_tex.tp[i].n, ps_tex.tp[i].len))
                 ok = 1;
         }
-    if (ok) return;
+    if (ok || !any) return;   // (never found: nothing to compare; no rewrite of all the music at every editor start)
     LOG("[estilos] the variant's textures are not in memory%s (the game was restarted?): all written again\n",
         any ? " any more" : "");
     ps_tex.searched = 0, ps_mod.searched = 0;
@@ -683,7 +689,8 @@ static DWORD WINAPI diag_music(LPVOID u) {
 __declspec(dllexport) void mod_init(void) {
     LOG("[estilos] loaded\n");
     if (!bg_init) InitializeCriticalSection(&bg_cs), bg_init = 1;
-    { HANDLE h = CreateThread(NULL, 0, diag_music, NULL, 0, NULL); if (h) CloseHandle(h); }
+    // (diag_music's thread is no longer started: a thread asleep in this DLL crashes the game when the DLL is
+    // reloaded under it, review of 2026-12-24)
     {   // (once: the mod's WU_Model.pack goes back to NSMBU's bytes; the Wii models are now written in memory)
         char mk[256], dst[256];
         snprintf(mk, sizeof mk, "mods\\nsmb_wii\\fuentes\\pack_original.txt");
@@ -722,6 +729,10 @@ __declspec(dllexport) void mod_init(void) {
 }
 
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
+    if (bg_retry_v >= 0 && GetTickCount64() >= bg_retry_at) {  // (the music bank asked for again, see bg_main)
+        LONG v = InterlockedExchange(&bg_retry_v, -1);
+        if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);
+    }
     (void)sp;
     if (addr == SETSTYLE_FN) {  // a style change is done (w1 the new style)
         int st = (int)x[1];

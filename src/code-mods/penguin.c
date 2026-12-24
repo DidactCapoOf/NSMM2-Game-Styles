@@ -88,7 +88,7 @@ typedef struct {
 } PgPlayer;
 
 static PgPlayer pg_p[4];
-static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1;
+static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1;
 static long long pg_ini_mtime = -1;
 static unsigned pg_ticks;
 static FILE *pg_log;
@@ -99,7 +99,7 @@ static long long pg_mtime(void) { struct stat s; return stat(pg_ini(), &s) ? -1 
 static void pg_load(void) {
     pg_loaded = 1;
     pg_ini_mtime = pg_mtime();
-    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1;
+    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1;
     const char *ini = pg_ini();
     FILE *f = fopen(ini, "r");
     if (f) {
@@ -110,6 +110,7 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_slide=", 14)) pg_slide = atoi(line + 14) != 0;
             else if (!strncmp(line, "penguin_swim=", 13)) pg_swim = atoi(line + 13) != 0;
             else if (!strncmp(line, "penguin_slide_pose=", 19)) pg_slide_pose = atoi(line + 19) != 0;
+            else if (!strncmp(line, "penguin_still_item=", 19)) pg_still_item = atoi(line + 19) != 0;
         }
         fclose(f);
     }
@@ -324,7 +325,7 @@ static void st_note(uint64_t mach, uint32_t to) {
 // (2026-12-23, to find the Penguin Suit item's machine: every machine that asks for state 1..3 (the items' Fall,
 // Move, Wait), once per state table, with the qwords before it (the owner's vtable is among them). Off with
 // penguin_item_log=0; it writes penguin_items.log.)
-static int pg_item_log = 1;
+static int pg_item_log = 0;
 static void item_note(uint64_t mach, uint32_t to) {
     static FILE *f; static uint64_t seen[64]; static int ns;
     if (!pg_item_log || to < 1 || to > 3 || !st_readable(mach - 0x400, 0x440)) return;
@@ -341,11 +342,44 @@ static void item_note(uint64_t mach, uint32_t to) {
     }
     fflush(f);
 }
+
+// (2026-12-24) The Penguin Suit item stays where it lands, like the Wii's, instead of walking off like the
+// mushroom. Items share one actor class layout; only the vtable tells them apart (static analysis of main):
+//   - ItemMusasabi (the Super Acorn's item, the Penguin Suit in the Wii style): vtable main+0x292baa8
+//     (constructor at main+0x1355910; its getName returns "ItemMusasabi"); the mushroom's (ItemKinoko) is
+//     main+0x292a5c0. Both store item kind 5 at +0x2b8, so the kind byte does not tell them apart.
+//   - The item's state component: machine at comp+0x20, its state table inline (machine+0x30 points to
+//     machine+0x50), the owner actor at comp+8 = machine-0x18 (the states are registered at main+0x133e820:
+//     0 None, 1 Fall, 2 Move, 3 Wait, 4 EatOut, 5 DeleteWait, 6 DeleteSmoke, 7 LavaIn).
+//   - Wait (main+0x133e1f0) zeroes the actor's speed (+0x274) on the ground and keeps it pressed down (vy -1):
+//     so every request for Move on this item becomes Wait.
+#define ITEM_ACORN_VTABLE 0x700292baa8ull
+#define ITEM_ST_MOVE 2
+#define ITEM_ST_WAIT 3
+static int still_item(uint64_t mach, uint64_t *to) {
+    if (!pg_still_item || *to != ITEM_ST_MOVE || !st_readable(mach - 0x20, 0x80)) return 0;
+    if (LD64(mach + 0x30) != mach + 0x50) return 0;  // (not an item's state component)
+    uint64_t owner = LD64(mach - 0x18);
+    if (!st_readable(owner, 0x2c0) || LD64(owner) != ITEM_ACORN_VTABLE) return 0;
+    uint64_t sp = LD64(PG_STYLE_PTR), info = sp && st_readable(sp + 0x30, 8) ? LD64(sp + 0x30) : 0;
+    if (!info || LD32(info + 0x1c) != PG_STYLE_NSMBU || !pg_wii()) return 0;
+    *to = ITEM_ST_WAIT;
+    static uint64_t seen[16]; static int ns;
+    int known = 0;
+    for (int i = 0; i < ns; i++) known |= seen[i] == owner;
+    if (!known && ns < 16) {
+        seen[ns++] = owner;
+        PGLOG("[penguin] Penguin Suit item %#llx (vtable %#llx, kind %u): Move -> Wait, it stays put\n",
+              (unsigned long long)owner, (unsigned long long)LD64(owner), (unsigned)*(volatile uint8_t *)(uintptr_t)(owner + 0x2b8));
+    }
+    return 1;
+}
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
     if (addr != CHANGE_STATE) return 0;
     if (0) st_note(x[0], (uint32_t)x[1]);  // (off: the entries hold no name pointers, 2026-12-22)
     item_note(x[0], (uint32_t)x[1]);
+    still_item(x[0], &x[1]);
     uint64_t player = x[0] - 0x3f0;
     uint32_t to = (uint32_t)x[1];
     // ---- (2026-12-22) the belly slide lying down: a crouch at running speed becomes the game's slide on the belly/
