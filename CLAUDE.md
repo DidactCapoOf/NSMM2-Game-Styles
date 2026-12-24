@@ -1,0 +1,96 @@
+# CLAUDE.md: mod NSMB Wii / NSMB DS para Super Mario Maker 2 (SMM2Recomp)
+
+Léelo al empezar cada sesión y actualízalo al terminar cada tarea (sección **Estado** y **Tareas**). Si una tarea
+lleva 2 intentos sin avanzar, apúntalo aquí y pasa a otra.
+
+## Quién y qué
+
+- Usuario: Diego. Escribe en español; respóndele siempre en español. Zona horaria Europe/Madrid.
+- Juego: SMM2 v3.0.3 en SMM2Recomp v0.8.0 (Windows).
+- Carpeta del juego: `C:\Users\diego\Desktop\Juegos\Mario Maker Mod\SMM2Recomp-windows-x86_64`.
+- Objetivo: estilos NSMB Wii y NSMB DS en *Extra Game Styles*, junto a 3D World, sin quitar el de NSMBU.
+- Fidelidad: "exactamente fiel al original". Una cosa solo está hecha cuando **se ve y se juega como en el Wii**.
+- Repositorio: `/home/claude/nsmm2-game-styles` (GitHub DidactCapoOf/NSMM2-Game-Styles). Ahí no se suben archivos de
+  Nintendo. La página `index.html` muestra el porcentaje; recalcúlalo con criterio estricto (26 % a 23-12-2026).
+- Diego quiere que siga trabajando sin parar y que juegue yo mismo y lea los registros.
+
+## Estado (actualizado 24-12-2026)
+
+Comprobado en el juego:
+
+- Botón NSMB Wii en Extra Game Styles; se cambia desde cualquier estilo. El botón DS está desactivado.
+- Terreno Wii en los 10 temas, bloques, tuberías, 29 enemigos y objetos (solo el aspecto, se comportan como en la U).
+- Fondos Wii:
+  - Bien: pradera (mallas, `dv_wii.py`), castillo y casa encantada (un solo material, `dv_flat.py`).
+  - Desierto: se ve con neblina.
+  - Subterráneo y nieve: reconstruidos, sin probar.
+  - Agua, bosque, cielo y barco volador: tienen el fondo de la U.
+- Pingüino (forma 13 = Superbellota):
+  - Modelo del Wii con colores blancos de vértice y UV recortadas: el pico y la nariz salen bien desde el 23-12.
+  - Deslizamiento sobre la barriga: dura unos 100 fotogramas y frena solo (`penguin.dll`).
+  - Pose del Wii P_slip puesta en `M_slip` (modelos.bin v3, 21 registros), en memoria; **sin verlo aún en el juego**.
+- Música Wii escrita (banco + streams); no comprobada de oído.
+
+Pendiente de confirmar con Diego: qué "textura del pingüino" sigue mal (dijo "intenta arreglar la textura del
+pingüino" el 23-12 a las 15:13, justo después de la versión 2).
+
+## Tareas (en orden; marca [x] al terminar)
+
+1. [ ] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). Si no se aplica hasta
+   reiniciar, reiniciar (Diego permitió crear un nivel nuevo de pruebas).
+2. [ ] Preguntar o mirar qué textura del pingüino falla, y arreglarla.
+3. [ ] Pingüino: que el objeto se quede quieto en el suelo. Las máquinas del objeto ya están localizadas: tabla en
+   mach+0x4258 y otra máquina en mach+0x2088 (`penguin_items.log`). Hay que distinguirlo del champiñón: hacer un
+   nivel nuevo con champiñón y pingüino y comparar la vtable del dueño. Luego cambiar Move(2)→Wait(3) solo en el
+   pingüino.
+4. [ ] Segunda página en la rueda de objetos cuando no quepan (pedido el 23-12).
+5. [ ] Fondos: probar subterráneo y nieve; arreglar agua y bosque; quitar la neblina del desierto.
+6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
+7. [ ] Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
+   arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
+8. [ ] NSMB DS: prácticamente sin empezar (la mitad del proyecto).
+
+## Cómo se trabaja (comprobado)
+
+- **Desplegar archivos:** `device_commit_files` con `stagedPath` en `/mnt/user-data/outputs/` (máx. 25 MB). Para más
+  de 25 MB (modelos.bin): `SendUserFile` y luego `fileUuid`. Con `force: true`, o pasar `expectedMtimeMs`.
+- **No puedo borrar archivos en su PC.**
+- **Mods en código:** `mods-code\*.dll` (estilos, penguin; teclas y captura* son ayudas de prueba). Se recargan solos
+  al cambiar el archivo. No sobrescribas nunca `teclas.dll` ni `captura*.dll`: tienen un hilo y la recarga los rompe.
+- **Compilar:** `python3 -m ziglang cc -target x86_64-windows-gnu -O2 -shared -o X.dll X.c` (captura: `-lgdi32 -luser32`).
+- **Parches en memoria** (formato WTEX: `tools/texpatch.py`): `texturas.bin`, `modelos.bin` y `banco_musica.bin`, en
+  `mods\nsmb_wii\fuentes\`. El juego guarda WU_Model.pack comprimido en memoria; `tools/pack_inplace.py` rehace las
+  entradas en su mismo hueco.
+  - Para cambiar un modelo: `PM.build` → `pack_inplace.build(cur, {name: new})` → `texpatch.records(orig, pk)`.
+  - Si la memoria ya tiene una versión anterior, hace falta un parche de paso (records(versión_vieja, nueva)), o
+    reiniciar el juego.
+- **Fondos (DV):** el juego los lee una vez por arranque.
+  - Para probar uno nuevo: subir `WW_DV_<tema>` y también `WU_DV_<tema>` rellenado al tamaño original (marco skippable
+    de zstd), y reiniciar.
+  - Cámara del DV: CAM -1730,565,-980, TAN_H 0.3705. Solo se dibuja entre unos 5900 y 13700 de distancia.
+  - El juego descarta las caras traseras.
+  - La niebla del tema depende del material (opción de shader `enable_fog`). Hay que usar el material sin niebla del
+    archivo con su propio shader (`dv_flat.mat_mode`); si se copian las opciones a otro material sale rojo o blanco.
+- **Reiniciar el juego desde su menú:** F1 → pestaña Quit (782,195) → Restart (669,230) dos veces → esperar 30 s →
+  `hold_key "shift+q"` (L+R; en sus controles R = Shift izquierdo) → Make (734,379). Se pierde el nivel sin guardar.
+- **Controles en juego:**
+  - Moverse: flechas, o T/A.
+  - Agacharse: flecha abajo.
+  - Play/Make: botón (528,452) o Backspace.
+  - Estilo: (534,228) → Wii (704,360). Esperar 6 s tras abrir el editor o el clic no cuenta.
+  - Tema: (518,264) → pradera (630,254), subterráneo (630,290), bosque (704,290), agua (630,326),
+    casa encantada (704,326), desierto (630,362), nieve (630,400), castillo (704,400).
+- **Capturas:** escribir `mods-code\captura3.txt` → leer `mods-code\captura.bmp` (1280x720).
+- **Registros:** `mods-code\estilos.log`, `penguin_debug.log`, `penguin_items.log`, `smm2recomp.log`.
+- **Control de pantalla:** Diego prefiere el modo en segundo plano, pero el juego solo acepta ratón real, así que hay
+  que pedir control total (sale una tarjeta). Suéltalo cuando no haga falta. Diego usa el PC a la vez (Blender, etc.).
+- **Archivos del Wii:** `NSMBWii\DATA\files\Object\` en su PC; preparar con `device_stage_files`. P_rcha.arc tiene
+  las animaciones de Mario (262; P_slip = deslizamiento del pingüino).
+- **Animaciones SMM2:** `WU_Player_CommonAnm` (dentro de WU_Model.pack). M_* = formas de la Superbellota (la del
+  pingüino). Usan los mismos huesos y convenciones que el Wii (Euler en radianes). Herramienta: `tools/penguin_anim.py`.
+
+## Errores que no hay que repetir
+
+- No dar por hecho algo sin verlo en el juego ni inflar el porcentaje.
+- No cerrar la ventana del juego con computer use (bloqueado). Reiniciar con F1.
+- No pegar textos largos; resúmenes cortos en español.

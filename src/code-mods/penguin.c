@@ -70,6 +70,9 @@ enum {
 #define SLIDE_MAX 4.0f
 #define SLIDE_ACCEL 0.1f
 #define HIGH_SPEED 3.0f    // SMM2 NSMBU-style running speed [obs 2026-12-19: 3.0]
+#define SLIDE_HOLD 70        // (frames at full speed before the slide slows down)
+#define SLIDE_FRICTION 0.035f  // (speed lost per frame after that)
+#define ST_SLIP_END 18
 #define SLIDE_SPEED 2.4f   // (the harness' floor: any slide keeps at least this)
 #define SWIM_MAX 2.2f      // fast swimming: horizontal cap
 #define SWIM_GAIN 1.06f    // ... reached by this factor per frame while moving
@@ -79,6 +82,7 @@ typedef struct {
     int sliding;           // 0 no, else the direction (+1 / -1)
     int penguin;           // (this frame: the Penguin Suit is on)
     float target;          // the slide's speed (|px/frame|)
+    int slide_frames;      // (frames since the slide started)
     uint32_t last_state, last_form, last_style;
     float last_vx;
 } PgPlayer;
@@ -221,6 +225,7 @@ void penguin_step(uint64_t player) {
                     float f = fabsf(before) / HIGH_SPEED + 0.2f;
                     f = f > 1.0f ? 1.0f : f < 0.5f ? 0.5f : f;
                     p->target = fabsf(before) + f > SLIDE_MAX ? SLIDE_MAX : fabsf(before) + f;
+                    p->slide_frames = 0;
                     PGLOG("[penguin] belly slide starts, dir %d (vx %.3f, target %.3f)\n", p->sliding, before, p->target);
                     vx = before;
                 }
@@ -228,6 +233,12 @@ void penguin_step(uint64_t player) {
             if (p->sliding) {
                 if (fabsf(vx) < 0.05f && fabsf(p->last_vx) >= 0.5f) {  // (a wall stopped it)
                     PGLOG("[penguin] belly slide stopped by a wall\n");
+                    p->sliding = 0;
+                } else if (++p->slide_frames > SLIDE_HOLD && (p->target -= SLIDE_FRICTION) < SLIDE_START) {
+                    // (2026-12-23: the slide on the belly is kept on flat ground (the game's own slope slide ended
+                    // at once, Diego's log: Slip -> 18 the next frame); after SLIDE_HOLD frames it slows down and
+                    // stops by itself, unless a jump or a wall ends it first)
+                    PGLOG("[penguin] belly slide slowed down to a stop after %d frames\n", p->slide_frames);
                     p->sliding = 0;
                 } else {
                     float cur = fabsf(p->last_vx) > fabsf(vx) ? fabsf(p->last_vx) : fabsf(vx);  // (no braking)
@@ -309,10 +320,32 @@ static void st_note(uint64_t mach, uint32_t to) {
         fprintf(st_log, "  %#llx: %d -> %u\n", (unsigned long long)mach, (int)cur, to); fflush(st_log);
     }
 }
+
+// (2026-12-23, to find the Penguin Suit item's machine: every machine that asks for state 1..3 (the items' Fall,
+// Move, Wait), once per state table, with the qwords before it (the owner's vtable is among them). Off with
+// penguin_item_log=0; it writes penguin_items.log.)
+static int pg_item_log = 1;
+static void item_note(uint64_t mach, uint32_t to) {
+    static FILE *f; static uint64_t seen[64]; static int ns;
+    if (!pg_item_log || to < 1 || to > 3 || !st_readable(mach - 0x400, 0x440)) return;
+    uint64_t tbl = LD64(mach + 0x30);
+    for (int i = 0; i < ns; i++) if (seen[i] == (tbl ^ to)) return;
+    if (ns >= 64) return;
+    seen[ns++] = tbl ^ to;
+    if (!f) f = fopen("penguin_items.log", "a");
+    if (!f) return;
+    fprintf(f, "mach %#llx table %#llx cur %u -> %u\n", (unsigned long long)mach, (unsigned long long)tbl, LD32(mach + 8), to);
+    for (int k = 1; k <= 0x80; k++) {
+        uint64_t v = LD64(mach - 8ull * k);
+        if (v >> 32 == 0x71 || v >> 32 == 0x72) fprintf(f, "  -%#x: %#llx\n", 8 * k, (unsigned long long)v);
+    }
+    fflush(f);
+}
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
     if (addr != CHANGE_STATE) return 0;
     if (0) st_note(x[0], (uint32_t)x[1]);  // (off: the entries hold no name pointers, 2026-12-22)
+    item_note(x[0], (uint32_t)x[1]);
     uint64_t player = x[0] - 0x3f0;
     uint32_t to = (uint32_t)x[1];
     // ---- (2026-12-22) the belly slide lying down: a crouch at running speed becomes the game's slide on the belly/
@@ -330,6 +363,15 @@ PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
                     x[1] = ST_SLIP;
                     return 0;
                 }
+            }
+    // (the slope slide's end on flat ground, asked for every time it starts there: dropped while the belly slide
+    // lasts, so Mario stays lying on his belly)
+    if (pg_slide_pose && to == ST_SLIP_END)
+        for (int i = 0; i < 4; i++)
+            if (pg_p[i].player == player && pg_p[i].penguin && pg_p[i].sliding && LD32(player + PG_STATE) == ST_SLIP) {
+                static unsigned n;
+                if (n++ < 20) PGLOG("[penguin] the slide's end dropped: still sliding\n");
+                return 1;
             }
     if (to < 51 || to > 53) return 0;
     for (int i = 0; i < 4; i++)

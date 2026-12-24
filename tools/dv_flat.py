@@ -23,7 +23,7 @@ ONE_PICTURE = {'water'}
 BASE = {'water': ((70, 150, 210), (18, 40, 105)), 'hauntedhouse': ((40, 24, 70), (12, 8, 30))}
 TINT = {'hauntedhouse': (110, 80, 160)}   # (the colour the Wii's material gives an intensity texture)   # (top and foot colours where the Wii has no sky model)
 DONORS = ('mt_sky', 'mt_sora_all', 'mt_bg2', 'haikei', 'm_sora_base', 'back_black', 'mado_02', 'kumo_nyudo_a')
-KEEP_FOG = set()
+KEEP_FOG = {'underground'}
 SKIP = ('moya', 'firter', 'light_8')   # (light and murk drawn by the Wii's blending, not as pictures)   # (its two layers on the see-through hosts came out white in a render: one picture)
 
 
@@ -71,7 +71,11 @@ def period(items):
     return float(w)
 
 
-MAT_MODE = {'underground', 'castle', 'water', 'snow', 'hauntedhouse', 'woods'}
+MAT_MODE = {'castle', 'water', 'snow', 'hauntedhouse', 'woods'}
+# (2026-12-23 in the game: castle and ghost house show the picture; underground's only unfogged material (back_black)
+# draws plain black and snow's sky (mt_sora_all) a plain gradient: neither reads a texture. Underground goes back to
+# the strips (its fog is dark, like the Wii's cave); snow takes its clouds' material.)
+MAT_AVOID = {'back_black', 'mt_sora_all'}
 MAT_USED = [None]
 
 
@@ -93,6 +97,8 @@ def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, prev
         mi = struct.unpack_from('<H', b, sh + 0x52)[0]
         o = opts(mi)
         if o.get('enable_fog') != '0' or o.get('enable_indirect') == '1':
+            continue
+        if B.name(B.q(marr + 0xA8 * mi + 8)) in MAT_AVOID:
             continue
         nv = fv['sizes'][0] // fv['strides'][0]
         ni = struct.unpack_from('<I', b, B.mesh(sh)['size_info'])[0] // 2
