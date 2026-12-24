@@ -140,10 +140,20 @@ Comprobado en el juego:
    mismas) y poco nítido. Terreno v3 (notas/terreno.md v3): el corte era el césped del suelo al pie de pilares/bloques
    (matas de esquina interior del Wii) → inner_grass en auto_wii.py; máscara de enfoque tras hq3x (Real-ESRGAN
    descartado: contornos oscuros). 20 WW_Field subidos 24-12 19:30; se activa NSMBU → Wii. Falta verlo.
-6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
+6. [~] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
+   - Flor de hielo (notas/hielo.md): SMM2 no tiene nada para congelar (solo bloque de hielo y monedas congeladas).
+     Clases: ItemFireFlower main+0x29290f0, BulletPlayerFire 0x2863b98, BulletPlayerSuperBall 0x2864870 (base de la
+     bola de hielo). La Flor de fuego NO tiene variante al agitar en NSMBU (candidato bit 0x10000000 en +0x520 sin
+     comprobar). hielo.dll (solo registra → mods-code\hielo.log) subido 19:41. Texturas Mario de hielo y flor
+     preparadas en subir/hielo/.
+   - Minichampiñón (notas/mini.md): mini.dll subido 19:41 (F7 0,3 s = mini en estilo Wii; salto x1,25, caída
+     flotando, cajas a la mitad; mini_* en smm2mods.ini). Falta mini_item_kind (mini_debug=1 lo registra), la escala
+     del modelo y la textura sin volver azul el champiñón normal. El Champiñón raro no existe en v3.0.3.
 7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
-8. [ ] NSMB DS: prácticamente sin empezar (la mitad del proyecto).
+8. [~] NSMB DS (notas/ds.md): ROM en su PC y desempaquetada en /home/claude/assets/nsmbds/; tools/ds_tiles.py (43
+   tilesets), ds_mdl.py (34 modelos con render; los de piel salen mal), ds_tex.py. Etapa 1 en curso (agente): terreno
+   y bloques DS + activar el botón DS (estilos_ds.c). Pingüino v9 en curso: deslizar/saltar por la pared.
 
 ## Cómo se trabaja (comprobado)
 

@@ -1,0 +1,129 @@
+// hielo.c: Ice Flower (NSMB Wii) for SMM2 v3.0.3 under SMM2Recomp, stage 1 = tracer + Ice Mario bookkeeping.
+// Mod host API as penguin.c: mod_init, mod_hook_list, mod_on_call (return 1 skips the call), mod_player_frame.
+// No threads. Log: mods-code\hielo.log (capped). Settings: mods-code\hielo.ini (hielo=0 turns everything off).
+//
+// Static facts (main+X = guest 0x7000000000 + X; img.pkl relocations, notas/hielo.md):
+//   ItemFireFlower      vtable main+0x29290f0 (getName main+0x1353860, slot 0x10)
+//     slot 0x140 main+0x13538b0: sets its first speed: vy (+0x240) 2.0 or 2.5 by flag 0x10000000 of +0x520 (the
+//                                 flower's own flags; candidate for the placed piece's variant bit) -> hooked
+//     slot 0x2e0 main+0x1353930: picks one of two resources by slot 0x610 (always 1 for items)
+//   BulletPlayerFire    vtable main+0x2863b98 (getName main+0xdf1530)
+//     slot 0x2c8 main+0xdf1750: start (reads +0x288 player index, +0x26c, sets the bounce speed from a table) -> hooked
+//     slot 0x2d0 main+0xdf1d00: builds its model "Object_firebar"/"firebar_model" (main+0x1429b00) -> hooked (log)
+//   BulletPlayerSuperBall vtable main+0x2864870 (SMB1's bouncing ball: an alternative base for the ice ball)
+//   MapObjBlockFreeze   vtable main+0x2937970 (SMM2's ice block, the look of a frozen enemy; WU_Object_block_kori)
+//   player: +0x4a8 form (2 = Fire), +0x3f8 state, +0x23c vx, +0x240 vy (penguin.c)
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#include <windows.h>
+
+#define EXPORT __declspec(dllexport)
+#define LD32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define LD64(a) (*(volatile uint64_t *)(uintptr_t)(a))
+#define LDF(a) (*(volatile float *)(uintptr_t)(a))
+#define MAIN 0x7000000000ull
+
+#define VT_FIREFLOWER (MAIN + 0x29290f0)
+#define VT_FIREBALL (MAIN + 0x2863b98)
+#define H_FLOWER_SPEED (MAIN + 0x13538b0)
+#define H_BALL_START (MAIN + 0xdf1750)
+#define H_BALL_MODEL (MAIN + 0xdf1d00)
+#define FLOWER_VARIANT 0x10000000u
+#define P_FORM 0x4a8
+#define FORM_FIRE 2
+
+static FILE *lg;
+static int on = 1, nlog;
+static void LOG(const char *f, ...) {
+    if (!lg || nlog > 4000) return;
+    va_list a; va_start(a, f); vfprintf(lg, f, a); va_end(a); fflush(lg); nlog++;
+}
+static int readable(uint64_t a, size_t n) {
+    if (a < MAIN || a > 0x7fffffffffffull) return 0;
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT ||
+        (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        return 0;
+    return (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
+}
+static int wii_on(void) {  // (estilos writes "<pid> <variant>" here; 1 = NSMB Wii)
+    static unsigned tick; static int v;
+    if (tick++ % 60 == 0) {
+        FILE *f = fopen("mods-code\\estilos_estado.txt", "r");
+        unsigned long pid = 0; int var = 0; v = 0;
+        if (f) { if (fscanf(f, "%lu %d", &pid, &var) == 2 && pid == GetCurrentProcessId()) v = var == 1; fclose(f); }
+    }
+    return v;
+}
+
+// ---- Ice Mario bookkeeping: the last flower seen with the variant bit, the player who became Fire right after
+static uint64_t last_ice_flower; static DWORD last_ice_t;
+static struct { uint64_t player; uint32_t form; int ice; } pl[4];
+
+EXPORT void mod_init(void) {
+    lg = fopen("mods-code\\hielo.log", "a");
+    FILE *f = fopen("mods-code\\hielo.ini", "r");
+    if (f) { char l[128]; while (fgets(l, sizeof l, f)) if (!strncmp(l, "hielo=", 6)) on = l[6] != '0'; fclose(f); }
+    memset(pl, 0, sizeof pl); nlog = 0;
+    LOG("[hielo] loaded (stage 1: tracer), on=%d\n", on);
+}
+
+EXPORT int mod_hook_list(uint64_t *out, int max) {
+    const uint64_t H[] = {H_FLOWER_SPEED, H_BALL_START, H_BALL_MODEL};
+    int n = 0;
+    for (; n < 3 && n < max; n++) out[n] = H[n];
+    return n;
+}
+
+static void dump_floats(const char *what, uint64_t a, uint32_t from, uint32_t to) {
+    char buf[512]; int k = 0;
+    for (uint32_t o = from; o < to && k < 480; o += 4) k += snprintf(buf + k, sizeof buf - k, " %x:%.2f", o, LDF(a + o));
+    LOG("[hielo] %s%s\n", what, buf);
+}
+
+EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
+    (void)sp;
+    if (!on) return 0;
+    uint64_t a = x[0];
+    if (!readable(a, 0x700)) return 0;
+    if (addr == H_FLOWER_SPEED) {
+        if (LD64(a) != VT_FIREFLOWER) return 0;
+        uint32_t fl = LD32(a + 0x520);
+        static int n;
+        if (n++ < 60)
+            LOG("[hielo] fire flower %#llx starts: +0x520 %08x (variant bit %d) +0x524 %08x +0x2b8 %u wii %d\n",
+                (unsigned long long)a, fl, (fl & FLOWER_VARIANT) != 0, LD32(a + 0x524), LD32(a + 0x2b8) & 0xff, wii_on());
+        if ((fl & FLOWER_VARIANT) && wii_on()) last_ice_flower = a, last_ice_t = GetTickCount();
+        return 0;
+    }
+    if (addr == H_BALL_START || addr == H_BALL_MODEL) {
+        if (LD64(a) != VT_FIREBALL) return 0;
+        static int n;
+        if (n++ < 40) {
+            LOG("[hielo] fireball %#llx %s: player %d +0x26c %d\n", (unsigned long long)a,
+                addr == H_BALL_START ? "start" : "model", (int)(int8_t)(LD32(a + 0x288) & 0xff), (int)LD32(a + 0x26c));
+            if (addr == H_BALL_START && n < 6) dump_floats("  ", a, 0x220, 0x260);
+        }
+        return 0;
+    }
+    return 0;
+}
+
+EXPORT void mod_player_frame(uint64_t player) {
+    if (!on || !readable(player, 0x500)) return;
+    int i = 0;
+    for (; i < 4 && pl[i].player && pl[i].player != player; i++) {}
+    if (i == 4) return;
+    pl[i].player = player;
+    uint32_t form = LD32(player + P_FORM);
+    if (form != pl[i].form) {
+        // (became Fire within 2 s of touching a flower with the variant bit, in the Wii style: Ice Mario)
+        int ice = form == FORM_FIRE && last_ice_flower && GetTickCount() - last_ice_t < 2000;
+        LOG("[hielo] player %#llx form %u -> %u%s\n", (unsigned long long)player, pl[i].form, form,
+            ice ? " (Ice Mario)" : "");
+        pl[i].form = form, pl[i].ice = ice;
+        if (ice) last_ice_flower = 0;
+    }
+}
