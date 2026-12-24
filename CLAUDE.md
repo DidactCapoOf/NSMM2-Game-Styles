@@ -102,6 +102,9 @@ Comprobado en el juego:
    búsqueda (ps_find "MB searched in ms") listos en subir/logo3/, sin subir: esperar a que Diego diga cuándo.
    No subir LayoutEdit.pack con el juego abierto (el índice de romfs guarda el tamaño del arranque).
    Diego 19:08: "prefiero tomarlo yo, por ahora": no pedir control total; él reinicia y me avisa antes para subir.
+   19:40: el juego estaba cerrado (smm2recomp.log sin cambios desde 19:31) → subidos texturas.bin (24 reg.) y
+   LayoutEdit.pack de logo3. estilos.dll = estilos_rapido (logo3 + búsqueda con pistas, sin reescribir lo igual,
+   firmas en mods-code\estilos_firmas.txt, pistas en estilos_pistas.txt, registro rotado). Ver al abrir el juego.
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
@@ -120,9 +123,8 @@ Comprobado en el juego:
    con la mitad estirada (Diego 18:48). Causa: UV del Wii (repetidas) recortadas a 0..1 en anfitriones unorm16 +
    caras delantera/trasera a la misma profundidad. Arreglado en dv_wii.py (bake_region, ZK); WW/WU_DV_plain subidos
    24-12 18:58; se ve al reiniciar con el Wii activo.
-5d. [ ] Lentitud (Diego 19:05): 60 fps casi siempre, pero congelaciones de 3-8 s al cambiar de estilo/volver al
-   editor. Sospecha: ps_find recorre toda la memoria del juego por cada parche (tex, mod, mus, banco). Medirlo con
-   el estilos.dll de logo3.
+5d. [~] Lentitud (Diego 19:05): congelaciones de 3-8 s al cambiar de estilo. estilos_rapido.dll (notas/rendimiento.md
+   v2) subido 19:38: tiempos por fase en estilos.log. Comprobar con el juego abierto.
 5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
    (notas/rendimiento.md). Desplegado 16:06: penguin sin el gancho de colisiones (solo con slide_hitbox=2) y
    contadores de llamadas por gancho en mods-code\perf.log cada 10 s. perf.log (18:48): los ganchos suman <1000

@@ -28,26 +28,15 @@
 #define COMMIT_FN 0x70018de1d0ull  // (the editor reads its requests ([+0x2f0] bits) when idle: x0 the editor)
 #define W64(a, v) (*(volatile uint64_t *)(uintptr_t)(a) = (uint64_t)(v))
 #define HILITE_FN 0x70018caea0ull
-// (2026-12-24, logo of the editor's side panel: main+0x8b15f0(holder, tex) stores the texture a pane will show
-// (tex: the BRTI of a BNTX); the side panel's call (main+0x18102fc, so LR main+0x1810300) passes the logo of the
-// editor's style, found by main+0x17bed80 as <prefix>_Lyt_Logo_00 in the logos loaded at boot (StaticModel.pack).
-// The menu's five buttons and other screens get the same texture from their own calls: they are left alone.)
+// (2026-12-24, enfoque 3: the editor's side panel and the Game Style menu's NSMBU button show the same texture,
+// WU_Lyt_Logo_00 (loaded at boot from StaticModel.pack). With NSMB Wii active texturas.bin writes the Wii logo into it
+// again, so the side panel shows NSMB Wii; the menu's NSMBU button is pointed, once, when the menu builds its buttons
+// (main+0x8b15f0(holder, tex) from main+0x18c8db4, LR main+0x18c8db8), at NSMB_LogoU_00^c: a copy of NSMBU's own logo
+// added to Edit_LeftParts_00's __Combined.bntx (LayoutEdit.pack), so that button always shows NSMBU.)
 #define LOGOSET_FN 0x70008b15f0ull
-#define LOGOSET_PANEL_LR 0x7001810300ull
-// (2026-12-24 tarde: main+0x6b58d0(dst, TextureView *view, 0) puts a texture view on a pane's texture slot; 101
-// callers. Probe + fix for the editor's side panel: its logo is not set through 0x8b15f0 when the style changes (no
-// call from 0x1810300, 0x18102a0 never runs), so it must take an existing view (a menu holder's holder+0x308, or the
-// BRTI's own view at BRTI+0x88). Calls whose view is one of the 5 boot logos are logged; with Wii/DS active, a call
-// with NSMBU's logo from outside the Game Style menu's builder (main+0x18c83a0..0x18c918c) gets the Wii/DS logo's view.)
-#define TEXAPPLY_FN 0x70006b58d0ull
-#define MENU_BUILD_LO 0x70018c83a0ull
-#define MENU_BUILD_HI 0x70018c9190ull
-#define LOGO_MGR_G 0x7002e53b18ull  // (global: the manager; [+0x68] the logo set: +0x638 count, +0x640 BRTI *[count])
-#define PANELUPD_FN 0x70018102a0ull  // (the side panel's logo update, through a vtable: +0x2cc dirty, +0x2c8 style)
-#define LOGOVIEW_FN 0x70008b1610ull  // (builds the pane's view from holder+0x28; the side panel calls it at main+0x1810304)
-#define LOGOVIEW_PANEL_LR 0x7001810308ull  // (style menu: puts the cursor on the current style's button)
+#define LOGOSET_MENU_U_LR 0x70018c8db8ull
 static const uint64_t HOOKS[] = {HILITE_FN, 0x70018c9280ull, 0x70018c9e30ull, APPLY_FN, FMT_FN, HEAP_FN, SETSTYLE_FN, DIALOG_FN,
-                                 COMMIT_FN, LOGOSET_FN, TEXAPPLY_FN};
+                                 COMMIT_FN, LOGOSET_FN};
 // Going to or from an extra style (NSMB Wii/DS, which are NSMBU inside) is done as two real style changes: first to
 // 3D World (the game asks "the course will be reset" and clears it, like for 3D World, and everything is unloaded),
 // then, by itself, from 3D World to the style asked for, with the variant's files in place (everything loads again).
@@ -63,8 +52,19 @@ static int variant;              // 0 none, 1 Wii, 2 DS
 static uint64_t pane_wii, pane_ds, pane_other[16];
 static int n_other;
 
-#define LOG(...) do { if (!lg) lg = fopen("mods-code\\estilos.log", "a"); \
-                      if (lg) { fprintf(lg, __VA_ARGS__); fflush(lg); } } while (0)
+// (2026-12-24 perf v2: the log had no cap (1.9 MB) and was flushed at every line, also from the game's thread during
+// loads: now a file over 8 MB is moved to estilos.old.log when opened, and lines are flushed at most every 500 ms)
+static ULONGLONG lg_flushed;
+static FILE *lg_open(void) {
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExA("mods-code\\estilos.log", GetFileExInfoStandard, &fa) && (fa.nFileSizeHigh || fa.nFileSizeLow > (8u << 20)))
+        MoveFileExA("mods-code\\estilos.log", "mods-code\\estilos.old.log", MOVEFILE_REPLACE_EXISTING);
+    return fopen("mods-code\\estilos.log", "a");
+}
+#define LOG(...) do { if (!lg) lg = lg_open(); \
+                      if (lg) { fprintf(lg, __VA_ARGS__); ULONGLONG lg_t_ = GetTickCount64(); \
+                                if (lg_t_ - lg_flushed >= 500) { fflush(lg); lg_flushed = lg_t_; } } } while (0)
+#define LOG_FLUSH() do { if (lg) fflush(lg), lg_flushed = GetTickCount64(); } while (0)
 
 static int guest_ptr(uint64_t p) { return p >= 0x7000000000ull && p < 0x7fffffffffffull; }
 
@@ -256,13 +256,93 @@ static unsigned char *slurp(const char *p, long *n) {
     fclose(f);
     return b;
 }
+// ---- (2026-12-24 perf v2) every style change rewrote ~30 MB of Field/DV/pack files on the game's thread and ~200 MB
+// of music streams on the other, even when they already held those bytes (NSMBU -> 3D World -> Wii, a Play/Make...).
+// Now each file written is remembered (mods-code\estilos_firmas.txt: dst, src, sizes and times): when neither file
+// changed since, nothing is read or written. A file not in the list is compared once (read, not written if equal).
+typedef struct { char dst[160], src[160]; long long ssz, smt, dsz, dmt; } Sig;
+static Sig sigs[320];
+static int nsig, sig_loaded, sig_dirty, sig_init;
+static CRITICAL_SECTION sig_cs;
+static long long put_skipped, put_written, put_compared;  // (counters for the log)
+#define SIG_FILE "mods-code\\estilos_firmas.txt"
+static int fattr(const char *p, long long *sz, long long *mt) {
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!GetFileAttributesExA(p, GetFileExInfoStandard, &fa)) return 0;
+    *sz = ((long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
+    *mt = ((long long)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime;
+    return 1;
+}
+static void sig_lock(void) {
+    if (!sig_init) InitializeCriticalSection(&sig_cs), sig_init = 1;  // (first use: mod_init, before any thread)
+    EnterCriticalSection(&sig_cs);
+    if (!sig_loaded) {
+        sig_loaded = 1;
+        FILE *f = fopen(SIG_FILE, "r");
+        char line[512];
+        while (f && nsig < (int)(sizeof sigs / sizeof sigs[0]) && fgets(line, sizeof line, f)) {
+            Sig *g = &sigs[nsig];
+            if (sscanf(line, "%159[^|]|%159[^|]|%lld|%lld|%lld|%lld", g->dst, g->src, &g->ssz, &g->smt, &g->dsz, &g->dmt) == 6) nsig++;
+        }
+        if (f) fclose(f);
+    }
+}
+static Sig *sig_find(const char *dst) {
+    for (int i = 0; i < nsig; i++) if (!strcmp(sigs[i].dst, dst)) return &sigs[i];
+    return NULL;
+}
+static int sig_same(const char *dst, const char *src) {  // (1: dst holds src's bytes, known without reading)
+    long long ssz, smt, dsz, dmt;
+    if (!fattr(src, &ssz, &smt) || !fattr(dst, &dsz, &dmt)) return 0;
+    sig_lock();
+    Sig *g = sig_find(dst);
+    int same = g && !strcmp(g->src, src) && g->ssz == ssz && g->smt == smt && g->dsz == dsz && g->dmt == dmt;
+    LeaveCriticalSection(&sig_cs);
+    return same;
+}
+static void sig_set(const char *dst, const char *src) {
+    long long ssz, smt, dsz, dmt;
+    if (strlen(dst) >= 160 || strlen(src) >= 160 || !fattr(src, &ssz, &smt) || !fattr(dst, &dsz, &dmt)) return;
+    sig_lock();
+    Sig *g = sig_find(dst);
+    if (!g && nsig < (int)(sizeof sigs / sizeof sigs[0])) g = &sigs[nsig++], strcpy(g->dst, dst);
+    if (g) strcpy(g->src, src), g->ssz = ssz, g->smt = smt, g->dsz = dsz, g->dmt = dmt, sig_dirty = 1;
+    LeaveCriticalSection(&sig_cs);
+}
+static void sig_save(void) {
+    sig_lock();
+    if (sig_dirty) {
+        FILE *f = fopen(SIG_FILE, "w");
+        for (int i = 0; f && i < nsig; i++)
+            fprintf(f, "%s|%s|%lld|%lld|%lld|%lld\n", sigs[i].dst, sigs[i].src, sigs[i].ssz, sigs[i].smt, sigs[i].dsz, sigs[i].dmt);
+        if (f) fclose(f), sig_dirty = 0;
+    }
+    LeaveCriticalSection(&sig_cs);
+}
+// does dst already hold src's bytes (+ the padding put_over writes)? read once, nothing written
+static int same_bytes(const char *dst, const unsigned char *b, long sn, long dn, int zstd_pad) {
+    FILE *f = fopen(dst, "rb");
+    if (!f) return 0;
+    unsigned char *d = malloc((size_t)(sn + 8 > dn ? dn : sn + 8));
+    long want = sn + 8 > dn ? dn : sn + 8;
+    int same = d && fread(d, 1, (size_t)want, f) == (size_t)want && !memcmp(d, b, (size_t)sn);
+    if (same && sn < dn && zstd_pad == 1) {  // (the skippable frame's header right after the data)
+        uint32_t m, k; memcpy(&m, d + sn, 4), memcpy(&k, d + sn + 4, 4);
+        same = m == 0x184D2A50u && k == (uint32_t)(dn - sn - 8);
+    }
+    free(d), fclose(f);
+    return same;
+}
 // writes src's bytes over dst (same size: zstd files are padded with a skippable frame); 1 done
 static int put_over(const char *dst, const char *src, int zstd_pad) {
+    if (sig_same(dst, src)) { put_skipped++; return 1; }  // (perf v2: already there)
     long dn = fsize(dst), sn = 0;
     if (dn <= 0) return 0;
     unsigned char *b = slurp(src, &sn);
     if (!b) { LOG("[estilos] swap: cannot read %s\n", src); return 0; }
     if (sn != dn && !(zstd_pad && sn + 8 <= dn) && !(zstd_pad == 2 && sn <= dn)) { LOG("[estilos] swap: %s is %ld bytes, %s %ld\n", src, sn, dst, dn); free(b); return 0; }
+    put_compared++;
+    if (same_bytes(dst, b, sn, dn, zstd_pad)) { free(b); sig_set(dst, src); put_skipped++; return 1; }
     FILE *f = fopen(dst, "r+b");
     if (!f) { LOG("[estilos] swap: cannot write %s (%lu)\n", dst, GetLastError()); free(b); return 0; }
     int ok = fwrite(b, 1, (size_t)sn, f) == (size_t)sn;
@@ -281,6 +361,7 @@ static int put_over(const char *dst, const char *src, int zstd_pad) {
     }
     fclose(f);
     free(b);
+    if (ok) sig_set(dst, src), put_written++;
     return ok;
 }
 static void copy_new(const char *dst, const char *src) {  // (a missing file: made for the next start)
@@ -418,7 +499,7 @@ static int music_to(int v, const char *dir) {  // (-> 1: the Wii music asked but
 // The same for the models: WU_Model.pack is read whole at boot and kept in memory (changing its file later did
 // nothing: the Super Acorn kept its look, 2026-12-20), so fuentes\modelos.bin (tools/pack_inplace.py: the Wii pack
 // with the original's exact layout) is written over that copy, before the style's models are made.
-typedef struct { uint8_t *o, *n; uint32_t len, aoff, alen; uint8_t *at[4]; int nat; } TexPatch;
+typedef struct { uint8_t *o, *n; uint32_t len, aoff, alen; uint8_t *at[4]; int nat, last; } TexPatch;
 typedef struct {
     const char *file, *what;
     TexPatch *tp;
@@ -447,43 +528,161 @@ static void ps_load(PatchSet *ps, const char *dir) {
         ps->ntp++;
     }
 }
+// ---- (2026-12-24 perf v2) the search: it went over all the game's committed memory (several GB, 16 bytes at a
+// time) for each set (textures, models, music bank) at every change while one piece was missing, and the models' one
+// runs on the game's thread (the 3-8 s freezes Diego saw). Now the 16 MB blocks where copies were found before are
+// searched first (the game puts its packs at the same places, also after "Restart the Game"), and the whole memory
+// only when fewer copies turn up there than the last full search found.
+#define BLK_SHIFT 24
+#define BLK_COUNT 2048  // (0x7000000000..0x7800000000 in 16 MB blocks)
+static uint16_t hint_blk[256];
+static int nhint;
+static CRITICAL_SECTION hint_cs;
+static int hint_init;
+static void hint_add(const uint8_t *a) {
+    uint64_t x = (uint64_t)(uintptr_t)a;
+    if (x < 0x7000000000ull || x >= 0x7800000000ull) return;
+    uint16_t b = (uint16_t)((x - 0x7000000000ull) >> BLK_SHIFT);
+    EnterCriticalSection(&hint_cs);
+    int have = 0;
+    for (int i = 0; i < nhint; i++) have |= hint_blk[i] == b;
+    if (!have && nhint < 256) hint_blk[nhint++] = b;
+    LeaveCriticalSection(&hint_cs);
+}
+// (the hints and each set's number of copies are kept in mods-code\estilos_pistas.txt, so the first search after the
+// game or this mod starts again can also be a short one)
+#define HINT_FILE "mods-code\\estilos_pistas.txt"
+static char hint_set[8][24];
+static int hint_total[8], nhset;
+static int *hint_total_of(const char *what) {
+    for (int i = 0; i < nhset; i++) if (!strcmp(hint_set[i], what)) return &hint_total[i];
+    if (nhset >= 8 || strlen(what) >= 24) return NULL;
+    strcpy(hint_set[nhset], what), hint_total[nhset] = 0;
+    return &hint_total[nhset++];
+}
+static void hint_load(void) {
+    FILE *f = fopen(HINT_FILE, "r");
+    char line[128], name[64]; int a, b;
+    while (f && fgets(line, sizeof line, f)) {
+        if (sscanf(line, "H %d", &a) == 1 && a >= 0 && a < BLK_COUNT && nhint < 256) hint_blk[nhint++] = (uint16_t)a;
+        else if (sscanf(line, "T %d %63[^\n]", &b, name) == 2) { int *t = hint_total_of(name); if (t) *t = b; }
+    }
+    if (f) fclose(f);
+}
+static void hint_save(void) {
+    EnterCriticalSection(&hint_cs);
+    FILE *f = fopen(HINT_FILE, "w");
+    for (int i = 0; f && i < nhint; i++) fprintf(f, "H %d\n", hint_blk[i]);
+    for (int i = 0; f && i < nhset; i++) fprintf(f, "T %d %s\n", hint_total[i], hint_set[i]);
+    if (f) fclose(f);
+    LeaveCriticalSection(&hint_cs);
+}
+typedef struct { int16_t *head, *next; int found; uint64_t scanned; } Finder;
+static void scan_range(PatchSet *ps, Finder *fd, uint64_t lo, uint64_t hi) {
+    MEMORY_BASIC_INFORMATION mi;
+    for (uint64_t a = lo; a < hi; a += mi.RegionSize) {
+        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || !mi.RegionSize) break;
+        uint8_t *p = (uint8_t *)mi.BaseAddress, *end = p + mi.RegionSize;
+        if ((uint64_t)(uintptr_t)p < a) mi.RegionSize -= a - (uint64_t)(uintptr_t)p, p = (uint8_t *)(uintptr_t)a;  // (from a on)
+        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
+            continue;
+        uint8_t *rbase = (uint8_t *)mi.BaseAddress;  // (the copy must lie inside this region)
+        uint8_t *qlo = p, *qhi = end;
+        if ((uint64_t)(uintptr_t)qhi > hi) qhi = (uint8_t *)(uintptr_t)hi;
+        fd->scanned += (uint64_t)(qhi - qlo);
+        for (uint8_t *q = (uint8_t *)(((uintptr_t)qlo + 15) & ~(uintptr_t)15); q + 64 <= qhi; q += 16) {
+            uint64_t k = *(const uint64_t *)q;
+            uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
+            for (int j = fd->head[h]; j >= 0; j = fd->next[j]) {
+                TexPatch *t = &ps->tp[j >> 1];
+                uint8_t *base = q - t->aoff;
+                if (base + t->len > end || t->nat >= 4) continue;
+                if (memcmp(q, t->o + t->aoff, t->alen) && memcmp(q, t->n + t->aoff, t->alen)) continue;
+                if (base < rbase) {  // (the search began inside this region, at a block's start: is base readable?)
+                    MEMORY_BASIC_INFORMATION m2;
+                    if (!VirtualQuery(base, &m2, sizeof m2) || m2.State != MEM_COMMIT ||
+                        (m2.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+                        !(m2.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)) ||
+                        (uint8_t *)m2.BaseAddress + m2.RegionSize < q)
+                        continue;
+                }
+                if (memcmp(base, t->o, t->len) && memcmp(base, t->n, t->len)) continue;
+                int dup = 0;
+                for (int k2 = 0; k2 < t->nat; k2++) dup |= t->at[k2] == base;
+                if (!dup) t->at[t->nat++] = base, fd->found++, hint_add(base), hint_add(base + t->len - 1);
+            }
+        }
+        if ((uint64_t)(uintptr_t)end >= hi) break;
+    }
+}
 static void ps_find(PatchSet *ps) {
     // (each patch twice in the table: by its NSMBU anchor and by its Wii one, the memory may hold either look)
-    int16_t *head = malloc(sizeof(int16_t) * 65536);  // (not static: textures and models may be searched at once)
-    int16_t *next = malloc(sizeof(int16_t) * 2 * ps->ntp);
-    if (!next || !head) { free(next), free(head); return; }
-    memset(head, -1, sizeof(int16_t) * 65536);
+    if (!hint_init) InitializeCriticalSection(&hint_cs), hint_init = 1, hint_load();  // (normally done in mod_init)
+    Finder fd = {0};
+    fd.head = malloc(sizeof(int16_t) * 65536);  // (not static: textures and models may be searched at once)
+    fd.next = malloc(sizeof(int16_t) * 2 * ps->ntp);
+    if (!fd.next || !fd.head) { free(fd.next), free(fd.head); return; }
+    memset(fd.head, -1, sizeof(int16_t) * 65536);
     for (int j = 0; j < 2 * ps->ntp; j++) {
         TexPatch *t = &ps->tp[j >> 1];
         uint64_t k; memcpy(&k, ((j & 1) ? t->n : t->o) + t->aoff, 8);
         uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
-        next[j] = head[h], head[h] = (int16_t)j;
+        fd.next[j] = fd.head[h], fd.head[h] = (int16_t)j;
     }
-    MEMORY_BASIC_INFORMATION mi;
-    int found = 0;
-    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull; a += mi.RegionSize) {
-        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
-        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
-            !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
-            continue;
-        uint8_t *p = (uint8_t *)mi.BaseAddress, *end = p + mi.RegionSize;
-        for (uint8_t *q = p; q + 64 <= end; q += 16) {
-            uint64_t k = *(const uint64_t *)q;
-            uint32_t h = (uint32_t)((k ^ (k >> 29) ^ (k >> 47)) & 0xffff);
-            for (int j = head[h]; j >= 0; j = next[j]) {
-                TexPatch *t = &ps->tp[j >> 1];
-                uint8_t *base = q - t->aoff;
-                if (base < p || base + t->len > end || t->nat >= 4) continue;
-                if (memcmp(q, t->o + t->aoff, t->alen) && memcmp(q, t->n + t->aoff, t->alen)) continue;
-                if (memcmp(base, t->o, t->len) && memcmp(base, t->n, t->len)) continue;
-                int dup = 0;
-                for (int k2 = 0; k2 < t->nat; k2++) dup |= t->at[k2] == base;
-                if (!dup) t->at[t->nat++] = base, found++;
+    ULONGLONG t0 = GetTickCount64();
+    uint8_t *seen = calloc(BLK_COUNT, 1);
+    int full = 0, enough = 0, last_any = 0;
+    if (seen) {  // first the hinted blocks and their neighbours
+        uint16_t hb[256]; int nh;
+        EnterCriticalSection(&hint_cs);
+        nh = nhint, memcpy(hb, hint_blk, sizeof(uint16_t) * (size_t)nh);
+        LeaveCriticalSection(&hint_cs);
+        for (int i = 0; i < nh; i++)
+            for (int d = -1; d <= 1; d++) {
+                int b = hb[i] + d;
+                if (b < 0 || b >= BLK_COUNT || seen[b]) continue;
+                seen[b] = 1;
+                uint64_t lo = 0x7000000000ull + ((uint64_t)b << BLK_SHIFT);
+                scan_range(ps, &fd, lo, lo + (1ull << BLK_SHIFT));
             }
+        enough = 1;  // (as many copies of every piece as the last full search found, and at least one)
+        for (int i = 0; i < ps->ntp; i++) {
+            TexPatch *t = &ps->tp[i];
+            last_any |= t->last > 0;
+            if (t->nat < (t->last > 0 ? t->last : 1)) enough = 0;
+        }
+        if (!last_any) {  // (no full search since this mod loaded: the total kept in the file)
+            EnterCriticalSection(&hint_cs);
+            int *tot = hint_total_of(ps->what);
+            int want = tot ? *tot : 0;
+            LeaveCriticalSection(&hint_cs);
+            if (!want || fd.found < want) enough = 0;
         }
     }
-    free(next), free(head);
-    LOG("[estilos] %s: %d of %d found in memory\n", ps->what, found, ps->ntp);
+    if (!enough) {  // the whole memory, without the blocks already searched
+        full = 1;
+        uint64_t a = 0x7000000000ull;
+        while (a < 0x7800000000ull) {
+            int b = (int)((a - 0x7000000000ull) >> BLK_SHIFT);
+            if (seen && seen[b]) { a += 1ull << BLK_SHIFT; continue; }
+            uint64_t hi = a + (1ull << BLK_SHIFT);
+            while (hi < 0x7800000000ull && !(seen && seen[(hi - 0x7000000000ull) >> BLK_SHIFT])) hi += 1ull << BLK_SHIFT;
+            // (one call per run of blocks not searched yet; empty address space is skipped by VirtualQuery's regions)
+            scan_range(ps, &fd, a, hi);
+            a = hi;
+        }
+        for (int i = 0; i < ps->ntp; i++) ps->tp[i].last = ps->tp[i].nat;
+        EnterCriticalSection(&hint_cs);
+        int *tot = hint_total_of(ps->what);
+        if (tot) *tot = fd.found;
+        LeaveCriticalSection(&hint_cs);
+    }
+    hint_save();
+    free(seen);
+    free(fd.next), free(fd.head);
+    LOG("[estilos] %s: %d of %d found in memory (%s search, %llu MB in %llu ms)\n", ps->what, fd.found, ps->ntp,
+        full ? "full" : "hinted", (unsigned long long)(fd.scanned >> 20), (unsigned long long)(GetTickCount64() - t0));
 }
 static void ps_to(PatchSet *ps, int v, const char *dir) {
     if (ps->ntp < 0) ps_load(ps, dir);
@@ -496,7 +695,8 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
     }
     // (a copy found earlier may have been a loading buffer the game has freed since: memory that no longer holds
     // exactly one of the two looks is not ours any more, and writing there broke the game's heap (crash 2026-12-20))
-    int n = 0, gone = 0;
+    int n = 0, gone = 0, same = 0;
+    ULONGLONG t0 = GetTickCount64();
     for (int i = 0; i < ps->ntp; i++)
         for (int k = 0; k < ps->tp[i].nat; k++) {
             TexPatch *t = &ps->tp[i];
@@ -508,10 +708,13 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
                 t->at[k--] = t->at[--t->nat], gone++, ps->searched = 0;
                 continue;
             }
-            memcpy(a, v ? t->n : t->o, t->len), n++;
+            const uint8_t *want = v ? t->n : t->o;
+            if (memcmp(a, want, t->len)) memcpy(a, want, t->len), n++;  // (perf v2: equal already: not written)
+            else same++;
         }
     if (gone) LOG("[estilos] %s: %d copies no longer there, left alone\n", ps->what, gone);
-    LOG("[estilos] %s of %s written (%d)\n", ps->what, v ? "NSMB Wii" : "NSMBU", n);
+    LOG("[estilos] %s of %s written (%d, %d already so, %llu ms)\n", ps->what, v ? "NSMB Wii" : "NSMBU", n, same,
+        (unsigned long long)(GetTickCount64() - t0));
 }
 static void tex_to(int v, const char *dir) { ps_to(&ps_tex, v, dir); }
 static PatchSet ps_mus = {"banco_musica.bin", "music bank", NULL, -1, 0, NULL};
@@ -565,8 +768,15 @@ static DWORD WINAPI bg_main(LPVOID unused) {
         LONG v = InterlockedExchange(&bg_want, -1);
         if (v < 0) break;
         EnterCriticalSection(&bg_cs);
+        ULONGLONG t0 = GetTickCount64();
+        long long sk0 = put_skipped, wr0 = put_written;
         int deferred = music_to((int)v, bg_dir);
+        ULONGLONG t1 = GetTickCount64();
         tex_to((int)v, bg_dir);
+        sig_save();
+        LOG("[estilos] (own thread) music %llu ms (%lld files rewritten, %lld already so), textures %llu ms\n",
+            (unsigned long long)(t1 - t0), put_written - wr0, put_skipped - sk0, (unsigned long long)(GetTickCount64() - t1));
+        LOG_FLUSH();
         LeaveCriticalSection(&bg_cs);
         // (at boot the bank is loaded some seconds after this mod: asked again until it is there, 2026-12-22)
         // (asked again 4 s later from a hook of the game, not by sleeping here: a sleeping thread of this DLL
@@ -615,7 +825,9 @@ static void recheck_memory(void) {
     LOG("[estilos] the variant's textures are not in memory%s (the game was restarted?): all written again\n",
         any ? " any more" : "");
     ps_tex.searched = 0, ps_mod.searched = 0;
+    ULONGLONG t0 = GetTickCount64();
     ps_to(&ps_mod, applied, VAR_DIR[applied]);
+    LOG("[estilos] recheck: models again in %llu ms (game's thread)\n", (unsigned long long)(GetTickCount64() - t0));
     bg_start(applied, VAR_DIR[applied]);
 }
 
@@ -623,6 +835,8 @@ static void swap_to(int v) {
     if (v == swapped) return;
     char dst[512], src[512];
     int n = 0, want = 0;
+    ULONGLONG t_start = GetTickCount64(), t_files;
+    long long sk0 = put_skipped, wr0 = put_written;
     const char *dir = VAR_DIR[v ? v : 1];  // (NSMBU's bytes go back into the Wii mod's files)
     if (!mod_on(dir)) return;
     for (int t = 0; t < 10; t++)
@@ -687,13 +901,19 @@ static void swap_to(int v) {
     // them; the file itself stays NSMBU's, read at the next start)
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
     snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
+    t_files = GetTickCount64();
     ps_to(&ps_mod, v, dir);
     // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
     // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
+    ULONGLONG t_models = GetTickCount64();
+    sig_save();
     bg_start(v, dir);
     swapped = v;
     mark_write(dir, v);
-    LOG("[estilos] swap: files of %s written (%d of %d)\n", v == 1 ? "NSMB Wii" : v == 2 ? "NSMB DS" : "NSMBU", n, want);
+    LOG("[estilos] swap: files of %s written (%d of %d: %lld rewritten, %lld already so) | files %llu ms, models %llu ms "
+        "(game's thread)\n", v == 1 ? "NSMB Wii" : v == 2 ? "NSMB DS" : "NSMBU", n, want, put_written - wr0,
+        put_skipped - sk0, (unsigned long long)(t_files - t_start), (unsigned long long)(t_models - t_files));
+    LOG_FLUSH();
 }
 
 __declspec(dllexport) int mod_hook_list(uint64_t *out, int max) {
@@ -722,7 +942,9 @@ static DWORD WINAPI diag_music(LPVOID u) {
     return 0;
 }
 __declspec(dllexport) void mod_init(void) {
-    LOG("[estilos] loaded\n");
+    LOG("[estilos] loaded (perf v2: file signatures, hinted memory search)\n");
+    if (!hint_init) InitializeCriticalSection(&hint_cs), hint_init = 1, hint_load();
+    if (!sig_init) InitializeCriticalSection(&sig_cs), sig_init = 1;
     if (!bg_init) InitializeCriticalSection(&bg_cs), bg_init = 1;
     // (diag_music's thread is no longer started: a thread asleep in this DLL crashes the game when the DLL is
     // reloaded under it, review of 2026-12-24)
@@ -764,13 +986,11 @@ __declspec(dllexport) void mod_init(void) {
 }
 
 
-// ---- the side panel's logo for NSMB Wii/DS (2026-12-24): texturas.bin no longer overwrites WU_Lyt_Logo_00 (that
-// texture is shared: the menu's NSMBU button showed the Wii logo too); instead, only the side panel's call gets the
-// BRTI of the extra button's own texture (NSMB_LogoWii_00^c / NSMB_LogoDS_00^c, in Edit_LeftParts_00's
-// __Combined.bntx, tools/make_skin_buttons.py), found in memory and kept while it is still there.
+// ---- the menu's NSMBU button keeps NSMBU's logo (2026-12-24, enfoque 3): its own texture NSMB_LogoU_00^c (in the
+// menu's own layout, Edit_LeftParts_00), found in memory once and kept while it is still there.
 #define R16(a) (*(volatile uint16_t *)(uintptr_t)(a))
-static const char *const LOGO_NAME[3] = {"WU_Lyt_Logo_00", "NSMB_LogoWii_00^c", "NSMB_LogoDS_00^c"};
-static uint64_t logo_brti[3];
+static const char *const LOGO_U = "NSMB_LogoU_00^c", *const LOGO_WU = "WU_Lyt_Logo_00";
+static uint64_t logo_u_brti;
 static ULONGLONG logo_scan_at;
 static int brti_named(uint64_t t, const char *name) {  // (BRTI+0x60: the name, a u16 length then the characters)
     if (!guest_ptr(t) || (t & 7) || memcmp((const void *)(uintptr_t)t, "BRTI", 4)) return 0;
@@ -778,159 +998,46 @@ static int brti_named(uint64_t t, const char *name) {  // (BRTI+0x60: the name, 
     size_t l = strlen(name);
     return guest_ptr(n) && R16(n) == l && !memcmp((const void *)(uintptr_t)(n + 2), name, l);
 }
-static void logo_scan(void) {  // (the game's thread, during a style change's loading: about a second, once)
+static uint64_t logo_u(void) {  // (the game's thread, when the editor builds its menu: a memory search, once)
+    if (logo_u_brti && brti_named(logo_u_brti, LOGO_U)) return logo_u_brti;
+    logo_u_brti = 0;
+    // (perf v2: a whole-memory search on the game's thread; not found, it was repeated every 5 s: now at most 3
+    // times per load of this mod, 5 s and then 60 s apart)
+    static int logo_tries;
+    if (logo_tries >= 3) return 0;
+    if (logo_scan_at && GetTickCount64() - logo_scan_at < (logo_tries >= 2 ? 60000ull : 5000ull)) return 0;
+    logo_scan_at = GetTickCount64();
+    logo_tries++;
     MEMORY_BASIC_INFORMATION mi;
-    int found = 0;
-    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull && found < 2; a += mi.RegionSize) {
+    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull && !logo_u_brti; a += mi.RegionSize) {
         if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
         if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
             !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
             continue;
         const uint8_t *p = (const uint8_t *)mi.BaseAddress, *end = p + mi.RegionSize;
-        for (const uint8_t *q = p; q + 0x68 <= end; q += 8) {
-            if (*(const uint32_t *)q != 0x49545242u) continue;  // "BRTI"
-            uint64_t t = (uint64_t)(uintptr_t)q;
-            for (int v = 1; v <= 2; v++)
-                if (!logo_brti[v] && brti_named(t, LOGO_NAME[v])) logo_brti[v] = t, found++;
-        }
+        for (const uint8_t *q = p; q + 0x68 <= end; q += 8)
+            if (*(const uint32_t *)q == 0x49545242u && brti_named((uint64_t)(uintptr_t)q, LOGO_U)) {  // "BRTI"
+                logo_u_brti = (uint64_t)(uintptr_t)q;
+                break;
+            }
     }
-    LOG("[estilos] logo textures: Wii %#llx DS %#llx\n", (unsigned long long)logo_brti[1], (unsigned long long)logo_brti[2]);
-}
-static uint64_t logo_for(int v) {
-    if (v < 1 || v > 2) return 0;
-    if (logo_brti[v] && !brti_named(logo_brti[v], LOGO_NAME[v])) logo_brti[v] = 0;  // (the layout was unloaded)
-    if (!logo_brti[v] && GetTickCount64() - logo_scan_at > 5000) {  // (not found: not searched again at once)
-        logo_scan_at = GetTickCount64();
-        logo_scan();
-    }
-    return logo_brti[v];
+    LOG("[estilos] NSMBU's own logo for the menu (%s): %#llx, searched in %llu ms\n", LOGO_U,
+        (unsigned long long)logo_u_brti, (unsigned long long)(GetTickCount64() - logo_scan_at));
+    return logo_u_brti;
 }
 
-// ---- (2026-12-24 perf) calls per second of each hook, every 10 s in mods-code\\perf.log (Diego: red Koopas, 35 fps)
-static volatile LONG64 perf_n[16];
-static ULONGLONG perf_t0;
-static void perf_count(uint64_t addr) {
-    unsigned n = sizeof HOOKS / sizeof HOOKS[0];
-    for (unsigned i = 0; i < n && i < 16; i++) if (HOOKS[i] == addr) { perf_n[i]++; break; }
-    ULONGLONG now = GetTickCount64();
-    if (!perf_t0) { perf_t0 = now; return; }
-    if (now - perf_t0 < 10000) return;
-    double s = (now - perf_t0) / 1000.0;
-    FILE *f = fopen("mods-code\\perf.log", "a");
-    if (f) {
-        fprintf(f, "[estilos] calls/s:");
-        for (unsigned i = 0; i < n && i < 16; i++) fprintf(f, "  main+%#llx %.0f", (unsigned long long)(HOOKS[i] - 0x7000000000ull), perf_n[i] / s);
-        fprintf(f, "\n");
-        fclose(f);
-    }
-    for (int i = 0; i < 16; i++) perf_n[i] = 0;
-    perf_t0 = now;
-}
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
-    perf_count(addr);
     if (bg_retry_v >= 0 && GetTickCount64() >= bg_retry_at) {  // (the music bank asked for again, see bg_main)
         LONG v = InterlockedExchange(&bg_retry_v, -1);
         if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);
     }
     (void)sp;
-    if (addr == TEXAPPLY_FN) {
-        uint64_t view = x[1];
-        if (!guest_ptr(view) || (view & 7)) return 0;
-        uint64_t mgr = R64(LOGO_MGR_G);
-        if (!guest_ptr(mgr)) return 0;
-        uint64_t set = R64(mgr + 0x68);
-        if (!guest_ptr(set)) return 0;
-        uint32_t cnt = R32(set + 0x638);
-        uint64_t arr = R64(set + 0x640);
-        if (cnt > 8 || !guest_ptr(arr)) return 0;
-        static int logged_set;
-        if (!logged_set) {
-            logged_set = 1;
-            for (uint32_t i = 0; i < cnt; i++) {
-                uint64_t b = R64(arr + 8 * i);
-                char nm[40] = "?";
-                uint64_t n = guest_ptr(b) ? R64(b + 0x60) : 0;
-                if (guest_ptr(n) && R16(n) < 39) memcpy(nm, (const void *)(uintptr_t)(n + 2), R16(n)), nm[R16(n)] = 0;
-                LOG("[estilos] logo set %u: BRTI %#llx '%s' view %#llx\n", i, (unsigned long long)b, nm,
-                    (unsigned long long)(guest_ptr(b) ? R64(b + 0x88) : 0));
-            }
-        }
-        int k = -1, kind = 0;
-        uint64_t hold = view - 0x308;
-        int hold_ok = guest_ptr(hold);
-        if (hold_ok && (view & 0xfff) < 0x308) {  // (holder+0x28 on another page than the view: is it readable?)
-            MEMORY_BASIC_INFORMATION mi;
-            hold_ok = VirtualQuery((void *)(uintptr_t)(hold + 0x28), &mi, sizeof mi) && mi.State == MEM_COMMIT &&
-                      !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-        }
-        for (uint32_t i = 0; i < cnt && k < 0; i++) {
-            uint64_t b = R64(arr + 8 * i);
-            if (!guest_ptr(b)) continue;
-            if (view == R64(b + 0x88)) k = (int)i, kind = 1;                       // (the BRTI's own view)
-            else if (hold_ok && R64(hold + 0x28) == b) k = (int)i, kind = 2;  // (a holder's view)
-        }
-        if (k < 0) return 0;
-        uint64_t lr = x[30];
-        int in_menu = lr >= MENU_BUILD_LO && lr < MENU_BUILD_HI;
-        int v = pending >= 0 ? pending : applied;
-        static int na;
-        if (na < 60 && ++na)
-            LOG("[estilos] pane view: lr main+%#llx dst %#llx view %#llx = logo %d (%s)%s, variant %d\n",
-                (unsigned long long)(lr - 0x7000000000ull), (unsigned long long)x[0], (unsigned long long)view, k,
-                kind == 1 ? "BRTI's view" : "holder", in_menu ? " [menu]" : "", v);
-        if (k != 3 || in_menu || v < 1 || v > 2) return 0;
-        uint64_t t = logo_for(v);
-        uint64_t wv = guest_ptr(t) ? R64(t + 0x88) : 0;
-        static int nf;
-        if (nf < 20 && ++nf)
-            LOG("[estilos] side panel: NSMBU's logo view %#llx -> %s view %#llx (BRTI %#llx)\n", (unsigned long long)view,
-                v == 1 ? "Wii" : "DS", (unsigned long long)wv, (unsigned long long)t);
-        if (guest_ptr(wv)) x[1] = wv;
-        return 0;
-    }
-    if (addr == PANELUPD_FN) {
-        static int np, nq;
-        if (nq < 3 && ++nq) LOG("[estilos] side panel update called (obj %#llx)\n", (unsigned long long)x[0]);
-        if (guest_ptr(x[0]) && *(volatile uint8_t *)(uintptr_t)(x[0] + 0x2cc) && np < 20 && ++np)
-            LOG("[estilos] side panel update: style %d, holder %#llx\n", (int)R32(x[0] + 0x2c8), (unsigned long long)R64(x[0] + 0x2e8));
-        return 0;
-    }
-    if (addr == LOGOVIEW_FN) {  // (2026-12-24: LOGOSET_FN is a 6-instruction leaf the host never reports; this one is)
-        static int nv;
-        if (x[30] != LOGOVIEW_PANEL_LR || !guest_ptr(x[0])) return 0;
-        uint64_t tex = R64(x[0] + 0x28);
-        int v = pending >= 0 ? pending : applied;
-        if (!v || !brti_named(tex, LOGO_NAME[0])) {
-            if (nv < 20 && ++nv) LOG("[estilos] side panel logo %#llx (variant %d): left\n", (unsigned long long)tex, v);
-            return 0;
-        }
-        uint64_t t = logo_for(v);
-        if (nv < 20 && ++nv) LOG("[estilos] side panel logo: NSMBU's %#llx -> %s %#llx\n", (unsigned long long)tex,
-                                 v == 1 ? "Wii" : "DS", (unsigned long long)t);
-        if (t) *(volatile uint64_t *)(uintptr_t)(x[0] + 0x28) = t;
-        return 0;
-    }
-    if (addr == LOGOSET_FN) {  // (a pane's texture is set: only the side panel's, with NSMBU's logo, is changed)
-        static int nall;
-        if (x[30] != 0x7001901eb4ull && nall < 40 && ++nall) {
-            char nm[40] = "?";
-            uint64_t t = x[1];
-            uint32_t mg = guest_ptr(t) ? R32(t) : 0;
-            uint64_t n = guest_ptr(t) ? R64(t + 0x60) : 0;
-            if (guest_ptr(n) && R16(n) < 39) memcpy(nm, (const void *)(uintptr_t)(n + 2), R16(n)), nm[R16(n)] = 0;
-            LOG("[estilos] logo set: lr main+%#llx tex %#llx magic %08x name '%s' nsmbu %d\n",
-                (unsigned long long)(x[30] - 0x7000000000ull), (unsigned long long)t, mg, nm, brti_named(t, LOGO_NAME[0]));
-        }
-        if (x[30] != LOGOSET_PANEL_LR) return 0;
-        int v = pending >= 0 ? pending : applied;  // (during step 2 the variant is still pending)
+    if (addr == LOGOSET_FN) {  // (a pane's texture is set: only the menu's NSMBU button, given WU_Lyt_Logo_00)
+        if (x[30] != LOGOSET_MENU_U_LR || !brti_named(x[1], LOGO_WU)) return 0;
+        uint64_t t = logo_u();
         static int nl;
-        if (!v || !brti_named(x[1], LOGO_NAME[0])) {
-            if (nl < 20 && ++nl) LOG("[estilos] side panel logo %#llx (variant %d): left\n", (unsigned long long)x[1], v);
-            return 0;
-        }
-        uint64_t t = logo_for(v);
-        if (nl < 20 && ++nl) LOG("[estilos] side panel logo: NSMBU's %#llx -> %s %#llx\n", (unsigned long long)x[1],
-                               v == 1 ? "Wii" : "DS", (unsigned long long)t);
+        if (nl < 20 && ++nl) LOG("[estilos] menu's NSMBU button: %s %#llx -> %s %#llx\n", LOGO_WU, (unsigned long long)x[1],
+                                 LOGO_U, (unsigned long long)t);
         if (t) x[1] = t;
         return 0;
     }
