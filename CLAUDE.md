@@ -22,15 +22,19 @@ Comprobado en el juego:
 - Terreno Wii en los 10 temas, bloques, tuberías, 29 enemigos y objetos (solo el aspecto, se comportan como en la U).
 - Fondos Wii:
   - Bien: pradera (mallas, `dv_wii.py`), castillo y casa encantada (un solo material, `dv_flat.py`).
-  - Desierto: se ve con neblina.
-  - Subterráneo y nieve: reconstruidos, sin probar.
-  - Agua, bosque, cielo y barco volador: tienen el fondo de la U.
+  - Niebla: está en `romfs/Env/Cmn_DV.szs` (no en el DV). `tools/env_nofog.py` la quita en desierto, agua y bosque;
+    estilos.dll cambia `Env\Cmn_DV.szs` por `WW_Cmn_DV.szs` con el Wii (24-12).
+  - Probado el 24-12: desierto (pirámide Wii, como el render) y agua (corales Wii, algo oscura) bien. Bosque: es el
+    del Wii pero muy oscuro y azulado (agente → notas/fondos.md).
+  - Subterráneo y nieve: reconstruidos, sin probar. Cielo y barco volador: fondo de la U.
 - Pingüino (forma 13 = Superbellota):
   - Modelo del Wii con colores blancos de vértice y UV recortadas: el pico y la nariz salen bien desde el 23-12.
   - Deslizamiento sobre la barriga: dura unos 100 fotogramas y frena solo (`penguin.dll`).
   - Pose del Wii P_slip puesta en `M_slip` (modelos.bin v3, 21 registros). Diego la probó el 24-12: "más o menos
     funciona". Falta: caja de colisión plana al deslizarse (agente → notas/hitbox.md) y "arreglar sus texturas"
     (pedida captura de cerca a Diego).
+  - Caja de colisión baja al deslizarse (bit 3 de player+0x480, como agachado; techo bajo: sigue deslizando),
+    penguin.dll desplegado el 24-12 15:13, sin probar. `penguin_slide_hitbox=2` la aplana más.
   - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait), desplegado el 24-12,
     sin confirmar en el juego.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -43,18 +47,22 @@ pingüino" el 23-12 a las 15:13, justo después de la versión 2).
 
 ## Tareas (en orden; marca [x] al terminar)
 
-0. [ ] **Estilos independientes** (pedido 24-12 14:50): con el Wii activo, el botón de NSMBU del menú muestra el logo
-   del Wii (sale duplicado). Cada estilo debe verse y cargar por sí solo. Investigando: agente → notas/estilo_independiente.md.
+0. [~] **Estilos independientes** (pedido 24-12 14:50). Hecho y visto: el botón NSMBU ya muestra su logo con el Wii
+   (texturas.bin sin el registro de WU_Lyt_Logo_00). Falta: el panel lateral del editor muestra ahora el logo de la U
+   con el Wii. 2 intentos con hooks fallidos (main+0x8b15f0/0x8b1610/0x18102a0 no se llaman al cambiar de estilo);
+   agente → notas/estilo_independiente.md. Cambiar de Wii a NSMBU y volver funciona (pasa por 3D World).
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
-   (Diego permitió uno nuevo) tiene 2 pingüinos junto a la salida y suelo hacia la derecha con un hueco. No perder
+   se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
    más tiempo con la interfaz: cuando el objeto se quede quieto, probarlo.
 2. [ ] Preguntar o mirar qué textura del pingüino falla, y arreglarla.
 3. [~] Pingüino: que el objeto se quede quieto en el suelo (desplegado, falta confirmarlo). Las máquinas del objeto ya están localizadas: tabla en
    mach+0x4258 y otra máquina en mach+0x2088 (`penguin_items.log`). Hay que distinguirlo del champiñón: hacer un
    nivel nuevo con champiñón y pingüino y comparar la vtable del dueño. Luego cambiar Move(2)→Wait(3) solo en el
    pingüino.
-4. [ ] Segunda página en la rueda de objetos cuando no quepan (pedido el 23-12).
+4. [ ] Segunda página en la rueda de objetos (pedido el 23-12). La rueda admite 12 y Items usa 10: caben Flor de
+   hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
+   notas/rueda_proto.c (solo registra) abriendo la rueda de Items.
 5. [ ] Fondos: probar subterráneo y nieve; arreglar agua y bosque; quitar la neblina del desierto.
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
 7. [ ] Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
@@ -82,6 +90,9 @@ pingüino" el 23-12 a las 15:13, justo después de la versión 2).
   - El juego descarta las caras traseras.
   - La niebla del tema depende del material (opción de shader `enable_fog`). Hay que usar el material sin niebla del
     archivo con su propio shader (`dv_flat.mat_mode`); si se copian las opciones a otro material sale rojo o blanco.
+- **Colocar piezas:** no se puede en la zona de salida (junto a Mario). El diálogo "Changing to this Game Style will
+  reset the course": Yes en (895,375).
+- **Hooks:** el host avisa en la entrada de la función; las funciones hoja muy cortas pueden no avisar nunca.
 - **Reiniciar el juego desde su menú:** F1 → pestaña Quit (782,195) → Restart (669,230) dos veces → esperar 30 s →
   `hold_key "shift+q"` (L+R; en sus controles R = Shift izquierdo) → Make (734,379). Se pierde el nivel sin guardar.
 - **Controles en juego:**

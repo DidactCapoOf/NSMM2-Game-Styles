@@ -27,9 +27,18 @@
 #define SKINREQ_FN 0x7000e3efb0ull  // (the style's models are asked for: x0 the skin manager)
 #define COMMIT_FN 0x70018de1d0ull  // (the editor reads its requests ([+0x2f0] bits) when idle: x0 the editor)
 #define W64(a, v) (*(volatile uint64_t *)(uintptr_t)(a) = (uint64_t)(v))
-#define HILITE_FN 0x70018caea0ull  // (style menu: puts the cursor on the current style's button)
+#define HILITE_FN 0x70018caea0ull
+// (2026-12-24, logo of the editor's side panel: main+0x8b15f0(holder, tex) stores the texture a pane will show
+// (tex: the BRTI of a BNTX); the side panel's call (main+0x18102fc, so LR main+0x1810300) passes the logo of the
+// editor's style, found by main+0x17bed80 as <prefix>_Lyt_Logo_00 in the logos loaded at boot (StaticModel.pack).
+// The menu's five buttons and other screens get the same texture from their own calls: they are left alone.)
+#define LOGOSET_FN 0x70008b15f0ull
+#define LOGOSET_PANEL_LR 0x7001810300ull
+#define PANELUPD_FN 0x70018102a0ull  // (the side panel's logo update, through a vtable: +0x2cc dirty, +0x2c8 style)
+#define LOGOVIEW_FN 0x70008b1610ull  // (builds the pane's view from holder+0x28; the side panel calls it at main+0x1810304)
+#define LOGOVIEW_PANEL_LR 0x7001810308ull  // (style menu: puts the cursor on the current style's button)
 static const uint64_t HOOKS[] = {HILITE_FN, 0x70018c9280ull, 0x70018c9e30ull, APPLY_FN, FMT_FN, HEAP_FN, SETSTYLE_FN, DIALOG_FN,
-                                 COMMIT_FN};
+                                 COMMIT_FN, LOGOSET_FN, LOGOVIEW_FN, PANELUPD_FN};
 // Going to or from an extra style (NSMB Wii/DS, which are NSMBU inside) is done as two real style changes: first to
 // 3D World (the game asks "the course will be reset" and clears it, like for 3D World, and everything is unloaded),
 // then, by itself, from 3D World to the style asked for, with the variant's files in place (everything loads again).
@@ -640,6 +649,23 @@ static void swap_to(int v) {
             }
             want++, n += put_over(dst, src, 1);
         }
+    // (2026-12-24: the fog of the backgrounds, Env/Cmn_DV.szs: the Wii's without the fog of desert/water/woods)
+    {
+        char ww[512];
+        snprintf(ww, sizeof ww, "mods\\%s\\romfs\\Env\\WW_Cmn_DV.szs", dir);
+        if (fsize(ww) >= 0) {
+            snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Env\\Cmn_DV.szs", dir);
+            if (v) snprintf(src, sizeof src, "%s", ww);
+            else snprintf(src, sizeof src, ORIG "Env\\Cmn_DV.szs");
+            if (fsize(dst) < 0) {
+                char envdir[512];
+                snprintf(envdir, sizeof envdir, "mods\\%s\\romfs\\Env", dir);
+                CreateDirectoryA(envdir, NULL);
+                copy_new(dst, src);  // (v != 0: ya el de Wii; se usa desde el siguiente arranque)
+            } else
+                want++, n += put_over(dst, src, 0);
+        }
+    }
     static const char *const ANIME[3] = {"Normal", "Dark", "Yogan"};  // (blocks and coins: ? block, brick...)
     for (int k = 0; k < 3; k++) {
         snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_FieldAnime_%s.pack", dir, ANIME[k]);
@@ -728,12 +754,101 @@ __declspec(dllexport) void mod_init(void) {
     swap_to(variant);
 }
 
+
+// ---- the side panel's logo for NSMB Wii/DS (2026-12-24): texturas.bin no longer overwrites WU_Lyt_Logo_00 (that
+// texture is shared: the menu's NSMBU button showed the Wii logo too); instead, only the side panel's call gets the
+// BRTI of the extra button's own texture (NSMB_LogoWii_00^c / NSMB_LogoDS_00^c, in Edit_LeftParts_00's
+// __Combined.bntx, tools/make_skin_buttons.py), found in memory and kept while it is still there.
+#define R16(a) (*(volatile uint16_t *)(uintptr_t)(a))
+static const char *const LOGO_NAME[3] = {"WU_Lyt_Logo_00", "NSMB_LogoWii_00^c", "NSMB_LogoDS_00^c"};
+static uint64_t logo_brti[3];
+static ULONGLONG logo_scan_at;
+static int brti_named(uint64_t t, const char *name) {  // (BRTI+0x60: the name, a u16 length then the characters)
+    if (!guest_ptr(t) || (t & 7) || memcmp((const void *)(uintptr_t)t, "BRTI", 4)) return 0;
+    uint64_t n = R64(t + 0x60);
+    size_t l = strlen(name);
+    return guest_ptr(n) && R16(n) == l && !memcmp((const void *)(uintptr_t)(n + 2), name, l);
+}
+static void logo_scan(void) {  // (the game's thread, during a style change's loading: about a second, once)
+    MEMORY_BASIC_INFORMATION mi;
+    int found = 0;
+    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull && found < 2; a += mi.RegionSize) {
+        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
+        if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
+            continue;
+        const uint8_t *p = (const uint8_t *)mi.BaseAddress, *end = p + mi.RegionSize;
+        for (const uint8_t *q = p; q + 0x68 <= end; q += 8) {
+            if (*(const uint32_t *)q != 0x49545242u) continue;  // "BRTI"
+            uint64_t t = (uint64_t)(uintptr_t)q;
+            for (int v = 1; v <= 2; v++)
+                if (!logo_brti[v] && brti_named(t, LOGO_NAME[v])) logo_brti[v] = t, found++;
+        }
+    }
+    LOG("[estilos] logo textures: Wii %#llx DS %#llx\n", (unsigned long long)logo_brti[1], (unsigned long long)logo_brti[2]);
+}
+static uint64_t logo_for(int v) {
+    if (v < 1 || v > 2) return 0;
+    if (logo_brti[v] && !brti_named(logo_brti[v], LOGO_NAME[v])) logo_brti[v] = 0;  // (the layout was unloaded)
+    if (!logo_brti[v] && GetTickCount64() - logo_scan_at > 5000) {  // (not found: not searched again at once)
+        logo_scan_at = GetTickCount64();
+        logo_scan();
+    }
+    return logo_brti[v];
+}
+
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     if (bg_retry_v >= 0 && GetTickCount64() >= bg_retry_at) {  // (the music bank asked for again, see bg_main)
         LONG v = InterlockedExchange(&bg_retry_v, -1);
         if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);
     }
     (void)sp;
+    if (addr == PANELUPD_FN) {
+        static int np, nq;
+        if (nq < 3 && ++nq) LOG("[estilos] side panel update called (obj %#llx)\n", (unsigned long long)x[0]);
+        if (guest_ptr(x[0]) && *(volatile uint8_t *)(uintptr_t)(x[0] + 0x2cc) && np < 20 && ++np)
+            LOG("[estilos] side panel update: style %d, holder %#llx\n", (int)R32(x[0] + 0x2c8), (unsigned long long)R64(x[0] + 0x2e8));
+        return 0;
+    }
+    if (addr == LOGOVIEW_FN) {  // (2026-12-24: LOGOSET_FN is a 6-instruction leaf the host never reports; this one is)
+        static int nv;
+        if (x[30] != LOGOVIEW_PANEL_LR || !guest_ptr(x[0])) return 0;
+        uint64_t tex = R64(x[0] + 0x28);
+        int v = pending >= 0 ? pending : applied;
+        if (!v || !brti_named(tex, LOGO_NAME[0])) {
+            if (nv < 20 && ++nv) LOG("[estilos] side panel logo %#llx (variant %d): left\n", (unsigned long long)tex, v);
+            return 0;
+        }
+        uint64_t t = logo_for(v);
+        if (nv < 20 && ++nv) LOG("[estilos] side panel logo: NSMBU's %#llx -> %s %#llx\n", (unsigned long long)tex,
+                                 v == 1 ? "Wii" : "DS", (unsigned long long)t);
+        if (t) *(volatile uint64_t *)(uintptr_t)(x[0] + 0x28) = t;
+        return 0;
+    }
+    if (addr == LOGOSET_FN) {  // (a pane's texture is set: only the side panel's, with NSMBU's logo, is changed)
+        static int nall;
+        if (x[30] != 0x7001901eb4ull && nall < 40 && ++nall) {
+            char nm[40] = "?";
+            uint64_t t = x[1];
+            uint32_t mg = guest_ptr(t) ? R32(t) : 0;
+            uint64_t n = guest_ptr(t) ? R64(t + 0x60) : 0;
+            if (guest_ptr(n) && R16(n) < 39) memcpy(nm, (const void *)(uintptr_t)(n + 2), R16(n)), nm[R16(n)] = 0;
+            LOG("[estilos] logo set: lr main+%#llx tex %#llx magic %08x name '%s' nsmbu %d\n",
+                (unsigned long long)(x[30] - 0x7000000000ull), (unsigned long long)t, mg, nm, brti_named(t, LOGO_NAME[0]));
+        }
+        if (x[30] != LOGOSET_PANEL_LR) return 0;
+        int v = pending >= 0 ? pending : applied;  // (during step 2 the variant is still pending)
+        static int nl;
+        if (!v || !brti_named(x[1], LOGO_NAME[0])) {
+            if (nl < 20 && ++nl) LOG("[estilos] side panel logo %#llx (variant %d): left\n", (unsigned long long)x[1], v);
+            return 0;
+        }
+        uint64_t t = logo_for(v);
+        if (nl < 20 && ++nl) LOG("[estilos] side panel logo: NSMBU's %#llx -> %s %#llx\n", (unsigned long long)x[1],
+                               v == 1 ? "Wii" : "DS", (unsigned long long)t);
+        if (t) x[1] = t;
+        return 0;
+    }
     if (addr == SETSTYLE_FN) {  // a style change is done (w1 the new style)
         int st = (int)x[1];
         if (via3d && st == 4) {  // (the first step: the second one is asked for when the editor is ready)
@@ -943,7 +1058,9 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
                                   (unsigned long long)(addr - 0x7000000000ull));
             variant = v;
         }
-    } else if (id >= 0x59 && id <= 0x5d && R32(ev + 0x14) == 5) {  // (a normal style button, its first event)
+    } else if (id >= 0x59 && id <= 0x5d && R32(ev + 0x14) == 5 && !which_pane(R64(ev + 0x08))) {
+        // (a normal style button, its first event; not our own event, already rewritten to 0x5c by another of the
+        // three handlers: it still carries the Wii/DS pane, and taking it for NSMBU's would turn the variant off)
         static int seen_btn;
         if (seen_btn++ < 6) LOG("[estilos] style button %#x event: ev+8 %#llx\n", id, (unsigned long long)R64(ev + 8));
         if (variant) LOG("[estilos] a normal style button (%#x): variant off\n", id);

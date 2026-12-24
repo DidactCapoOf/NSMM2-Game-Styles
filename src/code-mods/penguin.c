@@ -74,6 +74,28 @@ enum {
 #define SLIDE_FRICTION 0.035f  // (speed lost per frame after that)
 #define ST_SLIP_END 18
 #define SLIDE_SPEED 2.4f   // (the harness' floor: any slide keeps at least this)
+// ---- (2026-12-24) flat hitbox while the belly slide lasts (static analysis of main, notas/hitbox.md):
+//   - +0x480 bit 3 (0x8): the low (crouch) hitbox. The player's update (vtable +0x2a0 = main+0x159e750, every frame)
+//     copies it to the hitbox component (player+0x560, flag at comp+0xc88 = player+0x11e8); main+0x1579290 then
+//     picks the crouch box (index 9 for big forms: centre y 7, half height 7 -> 14 px instead of 24) for the box that
+//     touches enemies and items (comp+0x70) and the second one (comp+0x238: 16 px instead of 28).
+//     cState_Crouch's init (main+0x15a0b30) sets it, its end clears it; cState_Slip (main+0x15ddfd0) does NOT set it.
+//   - +0x49c bit 8 (0x100): the low terrain sensors (pose 1 at +0x1290: head 13.9 px instead of 27, main+0x1592480).
+//     cState_Slip already sets it (and its end clears it), so on the belly Mario already fits under one block.
+//   - +0x230c bit 7 (0x80): standing up would hit a ceiling (main+0x15948b0, rebuilt every frame by the terrain
+//     update main+0x1592b70). cState_Crouch stays crouched while it is set.
+#define PG_STATUS 0x480
+#define PG_LOWBOX 0x8u
+#define PG_BGLOW_WORD 0x49c
+#define PG_BGLOW 0x100u
+#define PG_CEIL_WORD 0x230c
+#define PG_CEIL 0x80u
+#define PG_CC_A (0x560 + 0x10)   // the hitbox objects handed to main+0xe288d0 (register): box (offX, offY, halfW,
+#define PG_CC_B (0x560 + 0x1d8)  // halfH) at +0x60 (= comp+0x70 and comp+0x238)
+#define CC_REGISTER 0x7000e288d0ull
+#define FLAT_SCALE 0.7f          // penguin_slide_hitbox=2: the crouch box's height x this, its bottom kept
+#define ST_LANDING 4
+#define ST_CROUCH_JUMP_END 8
 #define SWIM_MAX 2.2f      // fast swimming: horizontal cap
 #define SWIM_GAIN 1.06f    // ... reached by this factor per frame while moving
 
@@ -85,10 +107,14 @@ typedef struct {
     int slide_frames;      // (frames since the slide started)
     uint32_t last_state, last_form, last_style;
     float last_vx;
+    int flat;              // (the low hitbox bit was set by us for this slide)
+    int flat_logged;       // (the flatter box was logged for this slide)
+    int ceil_kept;         // (the slide was kept going under a low ceiling)
 } PgPlayer;
 
 static PgPlayer pg_p[4];
 static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1;
+static int pg_slide_hitbox = 1;  // 0 off, 1 the crouch box while sliding, 2 lower still (FLAT_SCALE)
 static long long pg_ini_mtime = -1;
 static unsigned pg_ticks;
 static FILE *pg_log;
@@ -99,7 +125,7 @@ static long long pg_mtime(void) { struct stat s; return stat(pg_ini(), &s) ? -1 
 static void pg_load(void) {
     pg_loaded = 1;
     pg_ini_mtime = pg_mtime();
-    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1;
+    pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1, pg_slide_hitbox = 1;
     const char *ini = pg_ini();
     FILE *f = fopen(ini, "r");
     if (f) {
@@ -111,13 +137,14 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_swim=", 13)) pg_swim = atoi(line + 13) != 0;
             else if (!strncmp(line, "penguin_slide_pose=", 19)) pg_slide_pose = atoi(line + 19) != 0;
             else if (!strncmp(line, "penguin_still_item=", 19)) pg_still_item = atoi(line + 19) != 0;
+            else if (!strncmp(line, "penguin_slide_hitbox=", 21)) pg_slide_hitbox = atoi(line + 21);
         }
         fclose(f);
     }
     if (getenv("RECOMP_MOD_PENGUIN")) pg_on = atoi(getenv("RECOMP_MOD_PENGUIN")) != 0;
     if (pg_debug && !pg_log) pg_log = fopen("penguin_debug.log", "w");
     if (pg_log) {
-        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d\n", pg_on, pg_slide, pg_swim);
+        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d\n", pg_on, pg_slide, pg_swim, pg_slide_hitbox);
         fflush(pg_log);
     }
 }
@@ -195,6 +222,34 @@ static int pg_wii(void) {
     return v;
 }
 
+// ---- flat hitbox helpers
+static int hb_crouchy(uint32_t st) {  // (states whose own init sets the low hitbox bit: we must not clear it there)
+    return st == ST_CROUCH || st == ST_CROUCH_JUMP || st == ST_CROUCH_JUMP_END || st == ST_CROUCH_SWIM ||
+           st == ST_CROUCH_WALK || st == ST_CROUCH_SWIM_WALK || st == ST_CROUCH_SWIM_JUMP;
+}
+static int hb_ceiling(uint64_t player) { return (LD32(player + PG_CEIL_WORD) & PG_CEIL) != 0; }
+static void hb_flat_on(PgPlayer *p, uint64_t player) {
+    uint32_t s = LD32(player + PG_STATUS);
+    if (!(s & PG_LOWBOX)) ST32(player + PG_STATUS, s | PG_LOWBOX);
+    if (!p->flat) {
+        p->flat = 1, p->flat_logged = 0, p->ceil_kept = 0;
+        PGLOG("[penguin] slide hitbox low: +0x480 %#x -> %#x, terrain sensors %s (+0x49c %#x), ceiling %d\n", s,
+              s | PG_LOWBOX, (LD32(player + PG_BGLOW_WORD) & PG_BGLOW) ? "low" : "STANDING",
+              LD32(player + PG_BGLOW_WORD), hb_ceiling(player));
+    }
+}
+static void hb_flat_off(PgPlayer *p, uint64_t player, const char *why, uint32_t next) {
+    if (!p->flat) return;
+    p->flat = 0;
+    uint32_t s = LD32(player + PG_STATUS);
+    if (hb_crouchy(next)) {  // (the next state keeps the low box by itself)
+        PGLOG("[penguin] slide hitbox: %s -> state %u keeps the crouch box\n", why, next);
+        return;
+    }
+    ST32(player + PG_STATUS, s & ~PG_LOWBOX);
+    PGLOG("[penguin] slide hitbox normal again (%s, next state %u, ceiling %d)\n", why, next, hb_ceiling(player));
+}
+
 // One frame of one player, before the game's update. Exposed for the test harness.
 void penguin_step(uint64_t player) {
     if (!pg_loaded || (pg_ticks++ % 64 == 0 && pg_mtime() != pg_ini_mtime)) pg_load();  // (settings changed: again)
@@ -215,6 +270,7 @@ void penguin_step(uint64_t player) {
     p->penguin = penguin;
     if (!penguin) {
         p->sliding = 0;
+        hb_flat_off(p, player, "no Penguin Suit", st);
     } else {
         // ---- belly slide
         int crouch = st == ST_CROUCH || st == ST_CROUCH_WALK || (pg_slide_pose && st == ST_SLIP);
@@ -235,7 +291,15 @@ void penguin_step(uint64_t player) {
                 if (fabsf(vx) < 0.05f && fabsf(p->last_vx) >= 0.5f) {  // (a wall stopped it)
                     PGLOG("[penguin] belly slide stopped by a wall\n");
                     p->sliding = 0;
-                } else if (++p->slide_frames > SLIDE_HOLD && (p->target -= SLIDE_FRICTION) < SLIDE_START) {
+                } else if (++p->slide_frames > SLIDE_HOLD && (p->target -= SLIDE_FRICTION) < SLIDE_START &&
+                           pg_slide_hitbox && hb_ceiling(player)) {
+                    // (as in the Wii: lying under a ceiling too low to stand up, it keeps sliding at the slowest speed)
+                    p->target = SLIDE_START;
+                    if (!p->ceil_kept++) PGLOG("[penguin] belly slide kept going: a low ceiling over Mario\n");
+                    vx = SLIDE_START * (float)p->sliding;
+                    pg_setf(player + PG_VX, vx);
+                    pg_setf(player + PG_SPEED, vx);
+                } else if (p->slide_frames > SLIDE_HOLD && p->target < SLIDE_START) {
                     // (2026-12-23: the slide on the belly is kept on flat ground (the game's own slope slide ended
                     // at once, Diego's log: Slip -> 18 the next frame); after SLIDE_HOLD frames it slows down and
                     // stops by itself, unless a jump or a wall ends it first)
@@ -253,6 +317,10 @@ void penguin_step(uint64_t player) {
             PGLOG("[penguin] belly slide ends (state %u, ground %d)\n", st, ground);
             p->sliding = 0;
         }
+        // ---- flat hitbox: lying on the belly (cState_Slip) the box that touches enemies and items is the crouch one
+        // (set every frame: the game copies the bit to the hitbox component in this same update)
+        if (pg_slide_hitbox && st == ST_SLIP) hb_flat_on(p, player);
+        else if (p->flat) hb_flat_off(p, player, "the slide state is over", st);  // (a change our hook did not see)
         // ---- fast swimming
         if (pg_swim && pg_is_swim(st) && fabsf(vx) > 0.3f && fabsf(vx) < SWIM_MAX) {
             float nv = vx * SWIM_GAIN;
@@ -271,9 +339,10 @@ void penguin_step(uint64_t player) {
 // 53 cState_FlyingWallStick)
 #define CHANGE_STATE 0x70008b9320ull
 PG_EXPORT int mod_hook_list(uint64_t *out, int max) {
-    if (max < 1) return 0;
+    if (max < 2) return max < 1 ? 0 : (out[0] = CHANGE_STATE, 1);
     out[0] = CHANGE_STATE;
-    return 1;
+    out[1] = CC_REGISTER;  // (penguin_slide_hitbox=2 only; with 1 it returns at once)
+    return 2;
 }
 // ---- (2026-12-22, finding the items' states) every actor's state machine goes through this changeState: the first
 // time a state table is seen, its state names go to mods-code\estados.log, and each table's first transitions with
@@ -374,9 +443,65 @@ static int still_item(uint64_t mach, uint64_t *to) {
     }
     return 1;
 }
+// ---- penguin_slide_hitbox=2: lower than the crouch box. main+0x1579010 writes the boxes (comp+0x70, comp+0x238)
+// and hands each hitbox object to main+0xe288d0 right after; here, before that call, the box's height is scaled
+// by FLAT_SCALE with its bottom kept (the game rebuilds it from its tables every frame, so nothing builds up).
+static int hb_cc_register(uint64_t cc) {
+    if (pg_slide_hitbox < 2) return 0;
+    for (int i = 0; i < 4; i++) {
+        PgPlayer *p = &pg_p[i];
+        if (!p->player || !p->flat) continue;
+        int which = cc == p->player + PG_CC_A ? 0 : cc == p->player + PG_CC_B ? 1 : -1;
+        if (which < 0) continue;
+        float oy = pg_getf(cc + 0x64), hh = pg_getf(cc + 0x6c);
+        if (!(hh > 2.0f && hh < 40.0f)) return 0;  // (not a box as expected: left alone)
+        float bottom = oy - hh, nh = hh * FLAT_SCALE;
+        pg_setf(cc + 0x64, bottom + nh);
+        pg_setf(cc + 0x6c, nh);
+        if (p->flat_logged < 2) {
+            p->flat_logged++;
+            PGLOG("[penguin] slide hitbox %c flatter: centre y %.1f half %.1f -> %.1f %.1f (half width %.1f)\n",
+                  which ? 'B' : 'A', oy, hh, bottom + nh, nh, pg_getf(cc + 0x68));
+        }
+        return 0;
+    }
+    return 0;
+}
+
+// ---- under a ceiling too low to stand up, a slide that ends does not stand Mario up: the game's requests for a
+// standing state from cState_Slip become the crouch (which stays low by itself while the ceiling is there), and a
+// jump the crouch jump. Damage, death, pipes, doors and the rest pass untouched.
+static void hb_ceiling_redirect(uint64_t player, uint64_t *x) {
+    if (!pg_slide_hitbox) return;
+    PgPlayer *p = NULL;
+    for (int i = 0; i < 4; i++) if (pg_p[i].player == player) p = &pg_p[i];
+    if (!p || !p->penguin || LD32(player + PG_STATE) != ST_SLIP || !(LD32(player + PG_GROUND) & 1) || !hb_ceiling(player))
+        return;
+    uint32_t to = (uint32_t)x[1], nt = to;
+    if (to == ST_WALK || to == ST_LANDING || to == ST_CROUCH_END || to == ST_SLIP_END) nt = ST_CROUCH;
+    else if (to == ST_JUMP) nt = ST_CROUCH_JUMP;
+    if (nt == to) return;
+    static unsigned n;
+    if (n++ < 30) PGLOG("[penguin] low ceiling: slip -> %u becomes %u (Mario doesn't fit standing)\n", to, nt);
+    x[1] = nt;
+}
+
+static int pg_change_state(uint64_t *x);
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
+    if (addr == CC_REGISTER) return hb_cc_register(x[0]);
     if (addr != CHANGE_STATE) return 0;
+    uint64_t player = x[0] - 0x3f0;
+    PgPlayer *p = NULL;
+    for (int i = 0; i < 4; i++) if (pg_p[i].player && pg_p[i].player == player) p = &pg_p[i];
+    if (p) hb_ceiling_redirect(player, x);
+    int skip = pg_change_state(x);
+    // (leaving the slide: back to the normal box before the next state's init runs; a crouch sets it again itself)
+    if (p && p->flat && !skip && (uint32_t)x[1] != ST_SLIP) hb_flat_off(p, player, "state change", (uint32_t)x[1]);
+    return skip;
+}
+
+static int pg_change_state(uint64_t *x) {
     if (0) st_note(x[0], (uint32_t)x[1]);  // (off: the entries hold no name pointers, 2026-12-22)
     item_note(x[0], (uint32_t)x[1]);
     still_item(x[0], &x[1]);

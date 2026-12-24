@@ -77,6 +77,10 @@ MAT_MODE = {'castle', 'water', 'snow', 'hauntedhouse', 'woods'}
 # the strips (its fog is dark, like the Wii's cave); snow takes its clouds' material.)
 MAT_AVOID = {'back_black', 'mt_sora_all'}
 MAT_USED = [None]
+# (2026-12-24) Themes whose fog is taken out of the environment instead (env_nofog.py -> Env/Cmn_DV.szs, swapped
+# like the DV files): water's one unfogged material (mt_bg2) mixes three textures through indirect UVs, and woods
+# has none; with the env's fog at alpha 0 any plain material does: the simplest one with no indirect is the host.
+ENV_NOFOG = {'water', 'woods'}
 
 
 def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, preview):
@@ -96,7 +100,7 @@ def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, prev
             continue
         mi = struct.unpack_from('<H', b, sh + 0x52)[0]
         o = opts(mi)
-        if o.get('enable_fog') != '0' or o.get('enable_indirect') == '1':
+        if o.get('enable_indirect') == '1' or (o.get('enable_fog') != '0' and theme not in ENV_NOFOG):
             continue
         if B.name(B.q(marr + 0xA8 * mi + 8)) in MAT_AVOID:
             continue
@@ -105,10 +109,12 @@ def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, prev
         if nv < 4 or ni < 6:
             continue
         mname = B.name(B.q(marr + 0xA8 * mi + 8))
-        cand.append((0 if any(k in mname for k in ('sky', 'sora', 'bg', 'haikei', 'back')) else 1, -nv, nm, mi))
+        simple = o.get('enable_tev0_color', '0') == '0' and o.get('enable_tev1_color', '0') == '0'  # (texture as is)
+        cand.append((0 if any(k in mname for k in ('sky', 'sora', 'bg', 'haikei', 'back')) else 1,
+                     o.get('enable_fog') != '0', not simple, -nv, nm, mi))
     if not cand:
         log.append('  no unfogged material: theme left as NSMBU has it'); return
-    cand.sort(); _, _, host, mi = cand[0]
+    cand.sort(); host, mi = cand[0][-2:]
     MAT_USED[0] = host
     # the biggest colour texture of the file
     best = None
