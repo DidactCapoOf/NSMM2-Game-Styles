@@ -45,7 +45,8 @@ Comprobado en el juego:
     baja y pose; el objeto quieto gira (bellota). penguin v5 (notas/pinguino_v5.md) desplegado 24-12 15:57, sin
     probar: sin comprobación de planeo (main+0x15c2f60) con el traje; salto → salto agachado (pose de agachado, no
     la de barriga); objeto sin la animación "wait" (giro). Opciones ini: penguin_no_glide, penguin_slide_jump,
-    penguin_item_spin.
+    penguin_item_spin. Diego 15:58 con v5: "sigue cayendo infinitamente" (3.er intento → agente v6, analizar el
+    update de Fall antes de tocar nada; registro por fotograma en el aire).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -78,6 +79,8 @@ Comprobado en el juego:
    hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
    notas/rueda_proto.c (solo registra) abriendo la rueda de Items.
 5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.)
+5c. [ ] Rendimiento: con Koopas rojos del Wii cae a ~35 fps con tirones (Diego 15:58; ~21000 draws). Agente →
+   notas/rendimiento.md.
 5b. [ ] Terreno: poca resolución y costuras entre piezas; ? y ladrillo más bonitos (Diego 15:48). Agente →
    notas/terreno.md.
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
