@@ -304,7 +304,11 @@ def build(theme, ids, preview=True):
               for g in (0, 1)}
     layers = {g: v for g, v in layers.items() if v}
     if theme in MAT_MODE:
+        MAT_USED[0] = None
         mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, preview)
+        if MAT_USED[0] is None:  # (nothing done: the file stays NSMBU's, not emptied (review of 2026-12-24))
+            log.append('  left as it is')
+            return zstandard.ZstdCompressor(level=19).compress(raw), log
         for nm, sh in shapes.items():
             if nm in used or nm == MAT_USED[0]:
                 continue

@@ -34,8 +34,8 @@ Comprobado en el juego:
   - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait), desplegado el 24-12,
     sin confirmar en el juego.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
-  desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. Pendiente: dv_flat sale
-  vacío si falla mat_mode.
+  desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. dv_flat ya no vacía el
+  archivo si mat_mode falla (devuelve el original).
 - Música Wii escrita (banco + streams); no comprobada de oído.
 
 Pendiente de confirmar con Diego: qué "textura del pingüino" sigue mal (dijo "intenta arreglar la textura del
