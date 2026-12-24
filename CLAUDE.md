@@ -49,7 +49,8 @@ Comprobado en el juego:
     update de Fall antes de tocar nada; registro por fotograma en el aire). v6 desplegada 16:04: el registro de
     Diego era de antes de recargar v5 (Mario ya colgado por v4); v6 = v5 + registros + penguin_unstick. Probar con
     una caída nueva (Make → Play). **Registro de Diego (18:48): todas las caídas aterrizan** (también los saltos desde
-    el deslizamiento, estado 7 → 8). Falta que Diego lo confirme de palabra.
+    el deslizamiento, estado 7 → 8). Falta que Diego lo confirme de palabra. Diego 19:05: al caer o saltar desde el
+    deslizamiento debe seguir la animación de barriga → agente v7.
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -84,6 +85,9 @@ Comprobado en el juego:
    Diego 18:48: "seleccioné NSMBU pero pone el del Wii". Registro: el último clic fue en el botón del Wii; con el Wii
    activo el menú resalta NSMBU (HILITE main+0x18caea0 usa editor+0x16c4 = 3 y [m+0x2a8][3]; solo hay 5 objetivos, el
    Wii no tiene) y el panel muestra el logo de la U → parece NSMBU. Preguntado si salió el aviso al pulsar NSMBU.
+   19:10: Diego rechazó la tarjeta de control total (no reiniciar ahora). logo3 + estilos.dll con tiempos de
+   búsqueda (ps_find "MB searched in ms") listos en subir/logo3/, sin subir: esperar a que Diego diga cuándo.
+   No subir LayoutEdit.pack con el juego abierto (el índice de romfs guarda el tamaño del arranque).
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
@@ -102,6 +106,9 @@ Comprobado en el juego:
    con la mitad estirada (Diego 18:48). Causa: UV del Wii (repetidas) recortadas a 0..1 en anfitriones unorm16 +
    caras delantera/trasera a la misma profundidad. Arreglado en dv_wii.py (bake_region, ZK); WW/WU_DV_plain subidos
    24-12 18:58; se ve al reiniciar con el Wii activo.
+5d. [ ] Lentitud (Diego 19:05): 60 fps casi siempre, pero congelaciones de 3-8 s al cambiar de estilo/volver al
+   editor. Sospecha: ps_find recorre toda la memoria del juego por cada parche (tex, mod, mus, banco). Medirlo con
+   el estilos.dll de logo3.
 5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
    (notas/rendimiento.md). Desplegado 16:06: penguin sin el gancho de colisiones (solo con slide_hitbox=2) y
    contadores de llamadas por gancho en mods-code\perf.log cada 10 s. perf.log (18:48): los ganchos suman <1000
@@ -113,6 +120,8 @@ Comprobado en el juego:
    duro del Wii, nota = bloque marrón) corregidas; atlas y pack coinciden; Dark con ? amarillo (ladrillo azul se
    queda); noches sin cambio de tono. Desplegado (20 WW_Field + FieldAnime_Dark). Pendiente (código): bloques de
    nieve propios y ? azul solo en subterráneo (cambiar el pack en memoria por tema).
+   Diego 19:06: piezas que no casan (SMM2 repite la misma pieza central; las del Wii no son continuas consigo
+   mismas) y poco nítido. Agente terreno v3 (piezas tileables + Real-ESRGAN sobre hojas enteras).
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
 7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
