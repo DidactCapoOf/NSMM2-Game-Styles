@@ -109,6 +109,10 @@ Comprobado en el juego:
 5b. [~] Terreno: costuras (escalado con vecinos inventados) arregladas con vecinos reales + hq3x/hq4x; ? y ladrillo
    redibujados (Real-ESRGAN) en Normal/Dark/Yogan (notas/terreno.md, tools/auto_wii.py). Desplegado 24-12 16:10
    (20 WW_Field + 3 FieldAnime); se activa cambiando a NSMBU y volviendo al Wii. Falta verlo en el juego.
+   Diseño (notas/diseno.md, tools/diseno.py) 24-12 19:00: columnas del atlas corridas una posición (usado = bloque
+   duro del Wii, nota = bloque marrón) corregidas; atlas y pack coinciden; Dark con ? amarillo (ladrillo azul se
+   queda); noches sin cambio de tono. Desplegado (20 WW_Field + FieldAnime_Dark). Pendiente (código): bloques de
+   nieve propios y ? azul solo en subterráneo (cambiar el pack en memoria por tema).
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
 7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
