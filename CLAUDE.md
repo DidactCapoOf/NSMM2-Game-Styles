@@ -39,9 +39,10 @@ Comprobado en el juego:
     Preguntado a Diego qué significa "abajo en el infinito". `penguin_slide_hitbox=2` la aplana más.
   - Objeto quieto: still_item en penguin.dll (vtable ItemMusasabi main+0x292baa8, Move→Wait): **confirmado** en el
     registro de Diego (24-12 15:19, 3 trajes "stays put").
-  - Textura: captura de Diego 24-12 15:19: cuerpo y cara morados. Causa: triángulos del Wii en orden contrario → el
-    juego dibujaba el interior (notas/textura_pinguino.md). modelos.bin v4 (caras invertidas en penguin_model.py)
-    desplegado el 24-12 15:37 sin reiniciar (paso v3→v4 + v4 completo, recargando estilos.dll). Falta verlo.
+  - Textura: **arreglada y confirmada por Diego** (24-12 15:48). Causa: triángulos del Wii en orden contrario
+    (modelos.bin v4, penguin_model.py invierte las caras).
+  - Diego 15:48, pendiente (agente → notas/pinguino_v5.md): caída infinita al salir de un borde deslizándose; al
+    saltar desde el deslizamiento debe mantener caja baja y pose; el objeto quieto gira sobre sí mismo (bellota).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -49,19 +50,21 @@ Comprobado en el juego:
   archivo si mat_mode falla (devuelve el original).
 - Música Wii escrita (banco + streams); no comprobada de oído.
 
-La textura que falla es el cuerpo y la cara morados (captura del 24-12).
 
 ## Tareas (en orden; marca [x] al terminar)
 
 0. [~] **Estilos independientes** (pedido 24-12 14:50). Hecho y visto: el botón NSMBU ya muestra su logo con el Wii
    (texturas.bin sin el registro de WU_Lyt_Logo_00). Falta: el panel lateral del editor muestra ahora el logo de la U
    con el Wii. 2 intentos con hooks fallidos (main+0x8b15f0/0x8b1610/0x18102a0 no se llaman al cambiar de estilo);
-   agente → notas/estilo_independiente.md. Cambiar de Wii a NSMBU y volver funciona (pasa por 3D World).
+   3.er intento (0x6b58d0) tampoco. Nuevo enfoque (agente): logo Wii en WU_Lyt_Logo_00 otra vez y el botón NSMBU
+   del menú (LOGOSET con LR main+0x18c8db8, sí se engancha) con una textura propia NSMB_LogoU_00^c.
+   "Solo carga el Wii si antes cargo NSMBU": el filtro de 6 s tras volver al editor tiraba sus pulsaciones desde otro
+   estilo. Arreglado (solo filtra si el Wii ya es el estilo actual), desplegado 24-12 15:50, sin probar.
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
    más tiempo con la interfaz: cuando el objeto se quede quieto, probarlo.
-2. [ ] Preguntar o mirar qué textura del pingüino falla, y arreglarla.
+2. [x] Textura del pingüino (caras invertidas), confirmada el 24-12.
 3. [x] Pingüino: que el objeto se quede quieto en el suelo (confirmado el 24-12). Las máquinas del objeto ya están localizadas: tabla en
    mach+0x4258 y otra máquina en mach+0x2088 (`penguin_items.log`). Hay que distinguirlo del champiñón: hacer un
    nivel nuevo con champiñón y pingüino y comparar la vtable del dueño. Luego cambiar Move(2)→Wait(3) solo en el
@@ -69,7 +72,9 @@ La textura que falla es el cuerpo y la cara morados (captura del 24-12).
 4. [ ] Segunda página en la rueda de objetos (pedido el 23-12). La rueda admite 12 y Items usa 10: caben Flor de
    hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
    notas/rueda_proto.c (solo registra) abriendo la rueda de Items.
-5. [ ] Fondos: probar subterráneo y nieve; arreglar agua y bosque; quitar la neblina del desierto.
+5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.)
+5b. [ ] Terreno: poca resolución y costuras entre piezas; ? y ladrillo más bonitos (Diego 15:48). Agente →
+   notas/terreno.md.
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
 7. [ ] Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
