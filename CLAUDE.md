@@ -72,6 +72,12 @@ Comprobado en el juego:
   existente de SMM2 (aspecto Wii + comportamiento con ganchos).
 - Código: FPS (notas/rendimiento.md) y segunda página de la rueda (notas/rueda.md, mod aparte).
 - Revisor → notas/revision2.md. **Las mecánicas nuevas (tarea 7) no se empiezan hasta su VISTO BUENO.**
+- Diego 19:31: "enfoca los agentes a todo a la vez, deja de centrarte en las mismas 3 cosas". Lanzados a la vez
+  (24-12 19:35): pingüino v8 (pared: la bellota pide 53 WallStick y corta Fall igual que el planeo → notas/pinguino_v5.md),
+  terreno v4 (comparación rigurosa con el Wii, notas/terreno.md), Flor de hielo (notas/hielo.md, mod hielo.c),
+  Minichampiñón (notas/mini.md, mod mini.c), lentitud (notas/rendimiento.md v2, estilos_rapido.c), fondos cielo/barco/
+  nieve/subterráneo (notas/fondos.md), NSMB DS (notas/ds.md, /home/claude/extraido_ds/), música + bloques por tema
+  (notas/musica.md, estilos_temas.c). Integrar cada resultado al llegar; no repetir trabajo ya hecho.
 
 ## Tareas (en orden; marca [x] al terminar)
 
