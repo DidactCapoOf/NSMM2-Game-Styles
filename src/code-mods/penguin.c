@@ -118,6 +118,8 @@ typedef struct {
     int unstick_n;         // (v6) times the ground bit was cleared to let the landing happen again
     int slide_jump;        // (2026-12-24 v5) a jump out of the belly slide: its direction (+1/-1), 0 none
     float jump_speed;      // ... the slide's speed, kept through the jump
+    int slide_fall;        // (v7) off a ledge out of the belly slide: its direction (+1/-1), 0 none
+    int anim_n;            // (v7) animations replaced by "slip" in this jump/fall (log cap)
 } PgPlayer;
 
 static PgPlayer pg_p[4];
@@ -126,6 +128,7 @@ static int pg_slide_hitbox = 1;
 static int pg_slide_ceiling = 0;
 static int pg_unstick = 1;       // (v6) Fall on the ground for 20 frames: the ground bit cleared once (the landing again)
 static int pg_no_glide = 1;      // (v5) the acorn's glide check is not run for the Penguin Suit (the endless fall)
+static int pg_slide_air_pose = 1; // (v7) jump/fall out of the belly slide: the slide's pose ("slip" = M_slip) kept
 static int pg_slide_jump = 1;    // (v5) a jump out of the belly slide stays low (the game's crouch jump), speed kept
 static int pg_item_spin = 0;     // (v5) 0: the Penguin Suit item does not play the acorn's spinning 'wait' animation  // (2026-12-24 15:19: on, Diego's Mario slid for ever: the "low ceiling" bit is not that; off until checked)  // 0 off, 1 the crouch box while sliding, 2 lower still (FLAT_SCALE)
 static long long pg_ini_mtime = -1;
@@ -156,6 +159,7 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_no_glide=", 17)) pg_no_glide = atoi(line + 17) != 0;
             else if (!strncmp(line, "penguin_unstick=", 16)) pg_unstick = atoi(line + 16) != 0;
             else if (!strncmp(line, "penguin_slide_jump=", 19)) pg_slide_jump = atoi(line + 19) != 0;
+            else if (!strncmp(line, "penguin_slide_air_pose=", 23)) pg_slide_air_pose = atoi(line + 23) != 0;
             else if (!strncmp(line, "penguin_item_spin=", 18)) pg_item_spin = atoi(line + 18) != 0;
         }
         fclose(f);
@@ -163,8 +167,8 @@ static void pg_load(void) {
     if (getenv("RECOMP_MOD_PENGUIN")) pg_on = atoi(getenv("RECOMP_MOD_PENGUIN")) != 0;
     if (pg_debug && !pg_log) pg_log = fopen("penguin_debug.log", "w");
     if (pg_log) {
-        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d (v6)\n",
-                pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin, pg_unstick);
+        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d air_pose=%d (v7)\n",
+                pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin, pg_unstick, pg_slide_air_pose);
         fflush(pg_log);
     }
 }
@@ -317,6 +321,7 @@ void penguin_step(uint64_t player) {
     if (!penguin) {
         p->sliding = 0;
         p->slide_jump = 0;
+        p->slide_fall = 0;
         hb_flat_off(p, player, "no Penguin Suit", st);
     } else {
         // ---- belly slide
@@ -366,7 +371,7 @@ void penguin_step(uint64_t player) {
         }
         // ---- flat hitbox: lying on the belly (cState_Slip) the box that touches enemies and items is the crouch one
         // (set every frame: the game copies the bit to the hitbox component in this same update)
-        if (pg_slide_hitbox && st == ST_SLIP) hb_flat_on(p, player);
+        if (pg_slide_hitbox && (st == ST_SLIP || (p->slide_fall && st == ST_FALL))) hb_flat_on(p, player);
         else if (p->flat) hb_flat_off(p, player, "the slide state is over", st);  // (a change our hook did not see)
         // ---- (v5) a jump out of the belly slide: the crouch jump (low box, crouched) keeps the slide's speed, as in
         // the Wii; on landing with down held the game asks for a crouch, which becomes the belly slide again
@@ -379,6 +384,21 @@ void penguin_step(uint64_t player) {
                 p->slide_jump = 0;
             } else {
                 vx = p->jump_speed * (float)p->slide_jump;
+                pg_setf(player + PG_VX, vx);
+                pg_setf(player + PG_SPEED, vx);
+            }
+        }
+        // ---- (v7) off a ledge out of the belly slide: Fall keeps the slide's speed and (by the animation hook) its
+        // pose, the low box set above; on landing fast it slides on (pg_change_state)
+        if (p->slide_fall) {
+            if (st != ST_FALL) {
+                PGLOG("[penguin] slide fall ends (state %u, ground %d, vx %.3f)\n", st, ground, vx);
+                p->slide_fall = 0;
+            } else if (fabsf(vx) < 0.05f && fabsf(p->last_vx) >= 0.5f) {
+                PGLOG("[penguin] slide fall stopped by a wall\n");
+                p->slide_fall = 0;
+            } else {
+                vx = p->jump_speed * (float)p->slide_fall;
                 pg_setf(player + PG_VX, vx);
                 pg_setf(player + PG_SPEED, vx);
             }
@@ -413,6 +433,8 @@ void penguin_step(uint64_t player) {
 // (v5) the acorn item plays its model's "wait" animation (main+0x1355cf0, slot 0x600 of ItemMusasabi's vtable; the
 // mushroom's is main+0x1354a80): the NSMBU acorn's idle spin. The Penguin Suit stands still, as in the Wii.
 #define ITEM_WAIT_ANIM 0x7001355cf0ull
+#define PLAY_ANIM 0x700155e6e0ull  // (v7) playAnim(animCtrl, name, blend), see play_anim
+#define SLIP_NAME 0x70023101c1ull  // (v7) "slip"
 // (2026-12-24 perf) the collision register main+0xe288d0 (every actor's hitboxes, every frame) is hooked only with
 // penguin_slide_hitbox=2, the one setting that uses it: with 1 the hook only cost time on every enemy's boxes.
 static int pg_ini_int(const char *key, int def) {
@@ -425,13 +447,13 @@ static int pg_ini_int(const char *key, int def) {
 }
 PG_EXPORT int mod_hook_list(uint64_t *out, int max) {
     int n = 0;
-    const uint64_t H[] = {CHANGE_STATE, GLIDE_CHECK, ITEM_WAIT_ANIM, CC_REGISTER};
-    int count = pg_ini_int("penguin_slide_hitbox", 1) >= 2 ? 4 : 3;
+    const uint64_t H[] = {CHANGE_STATE, GLIDE_CHECK, ITEM_WAIT_ANIM, PLAY_ANIM, CC_REGISTER};
+    int count = pg_ini_int("penguin_slide_hitbox", 1) >= 2 ? 5 : 4;
     for (; n < count && n < max; n++) out[n] = H[n];
     return n;
 }
 // ---- (2026-12-24 perf) calls per second of each hook, every 10 s in mods-code\\perf.log (Diego: red Koopas, 35 fps)
-static volatile LONG64 perf_n[4];
+static volatile LONG64 perf_n[5];
 static ULONGLONG perf_t0;
 static void perf_tick(void) {
     ULONGLONG now = GetTickCount64();
@@ -440,11 +462,11 @@ static void perf_tick(void) {
     double s = (now - perf_t0) / 1000.0;
     FILE *f = fopen("mods-code\\perf.log", "a");
     if (f) {
-        fprintf(f, "[penguin] calls/s: changeState %.0f  glide %.0f  item_wait %.0f  cc_register %.0f\n",
-                perf_n[0] / s, perf_n[1] / s, perf_n[2] / s, perf_n[3] / s);
+        fprintf(f, "[penguin] calls/s: changeState %.0f  glide %.0f  item_wait %.0f  cc_register %.0f  play_anim %.0f\n",
+                perf_n[0] / s, perf_n[1] / s, perf_n[2] / s, perf_n[3] / s, perf_n[4] / s);
         fclose(f);
     }
-    for (int i = 0; i < 4; i++) perf_n[i] = 0;
+    for (int i = 0; i < 5; i++) perf_n[i] = 0;
     perf_t0 = now;
 }
 // ---- (2026-12-22, finding the items' states) every actor's state machine goes through this changeState: the first
@@ -622,10 +644,40 @@ static int item_wait_anim(uint64_t *x) {
     return 1;
 }
 
+// ---- (v7, 2026-12-24) the slide's pose in the air. main+0x155e6e0 playAnim(animCtrl x0, const char *name x1,
+// float blend s0): the player's animations by name (218 callers; animCtrl = [player+0x4d0]). cState_Slip's init
+// (main+0x15ddfd0) asks for "slip" (string main+0x23101c1), which the acorn form plays as M_slip (the Wii's P_slip
+// pose). While Penguin Mario is in a jump (crouch jump, 7) or a fall (2) that came out of the belly slide, any other
+// animation asked for is played as "slip": he stays lying on his belly in the air, as in NSMB Wii (Diego
+// 2026-12-24 19:05). Only the name changes: the states, their physics and the landing run as they are.
+static int play_anim(uint64_t *x) {
+    if (!pg_slide_air_pose || !pg_on) return 0;
+    uint64_t ctrl = x[0], name = x[1];
+    if (!ctrl) return 0;
+    for (int i = 0; i < 4; i++) {
+        PgPlayer *p = &pg_p[i];
+        if (!p->player || !p->penguin || (!p->slide_jump && !p->slide_fall)) continue;
+        if (LD64(p->player + 0x4d0) != ctrl) continue;
+        uint32_t st = LD32(p->player + PG_STATE);
+        if (st != ST_CROUCH_JUMP && st != ST_CROUCH_JUMP_END && st != ST_FALL && st != ST_JUMP) return 0;
+        if (memcmp((const void *)(uintptr_t)SLIP_NAME, "slip", 5)) return 0;  // (not this version's string)
+        if (name == SLIP_NAME) return 0;
+        char nm[24] = "?";
+        if (name >= 0x7000000000ull && name < 0x7400000000ull)
+            for (int k = 0; k < 23; k++) { char c = *(volatile char *)(uintptr_t)(name + k); nm[k] = c; nm[k + 1] = 0; if (!c) break; }
+        if (!strcmp(nm, "slip")) return 0;
+        x[1] = SLIP_NAME;
+        if (p->anim_n++ < 8) PGLOG("[penguin] slide pose kept in the air: '%s' -> 'slip' (state %u)\n", nm, st);
+        return 0;
+    }
+    return 0;
+}
+
 static int pg_change_state(uint64_t *x);
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
-    perf_n[addr == CHANGE_STATE ? 0 : addr == GLIDE_CHECK ? 1 : addr == ITEM_WAIT_ANIM ? 2 : 3]++;
+    perf_n[addr == CHANGE_STATE ? 0 : addr == GLIDE_CHECK ? 1 : addr == ITEM_WAIT_ANIM ? 2 : addr == PLAY_ANIM ? 4 : 3]++;
+    if (addr == PLAY_ANIM) return play_anim(x);
     if (addr == CC_REGISTER) return hb_cc_register(x[0]);
     if (addr == GLIDE_CHECK) return glide_check(x);
     if (addr == ITEM_WAIT_ANIM) return item_wait_anim(x);
@@ -669,6 +721,41 @@ static int pg_change_state(uint64_t *x) {
                 x[1] = ST_CROUCH_JUMP;
                 to = ST_CROUCH_JUMP;
                 break;
+            }
+    // ---- (v7) off a ledge out of the belly slide (Slip -> Fall): the slide's speed, pose and low box kept in the air
+    if (to == ST_FALL && LD32(player + PG_STATE) == ST_SLIP)
+        for (int i = 0; i < 4; i++)
+            if (pg_p[i].player == player && pg_p[i].penguin) {  // (not .sliding: the frame Mario leaves the ground,
+                // penguin_step already ended it, before the game asks for Fall; at speed in Slip it is our slide)
+                float vx = pg_getf(player + PG_VX), lv = pg_p[i].last_vx;
+                float sp = fabsf(vx) > fabsf(lv) ? fabsf(vx) : fabsf(lv);
+                if (sp < SLIDE_START) break;
+                pg_p[i].slide_fall = (fabsf(vx) > 0.01f ? vx : lv) > 0 ? 1 : -1;
+                pg_p[i].jump_speed = sp > SLIDE_MAX ? SLIDE_MAX : sp;
+                pg_p[i].anim_n = 0;
+                PGLOG("[penguin] off a ledge out of the belly slide: fall, speed %.3f dir %d\n", pg_p[i].jump_speed,
+                      pg_p[i].slide_fall);
+                break;
+            }
+    if (to == ST_CROUCH_JUMP && LD32(player + PG_STATE) == ST_SLIP)
+        for (int i = 0; i < 4; i++) if (pg_p[i].player == player) pg_p[i].anim_n = 0;
+    // ---- (v7) landing out of a slide jump/fall, still fast and on the ground: the belly slide goes on (Slip) instead
+    // of the landing (as in the Wii); slow, or not on the ground yet, the game's own landing
+    if (pg_slide_air_pose && (to == ST_LANDING || to == ST_CROUCH_JUMP_END || to == ST_WALK || to == ST_CROUCH ||
+                              to == ST_CROUCH_WALK))
+        for (int i = 0; i < 4; i++)
+            if (pg_p[i].player == player && pg_p[i].penguin && (pg_p[i].slide_jump || pg_p[i].slide_fall)) {
+                uint32_t cur = LD32(player + PG_STATE);
+                if (cur != ST_FALL && cur != ST_CROUCH_JUMP && cur != ST_CROUCH_JUMP_END) break;
+                if (!(LD32(player + PG_GROUND) & 1)) break;
+                float vx = pg_getf(player + PG_VX);
+                if (fabsf(vx) < SLIDE_START) break;
+                static unsigned n;
+                if (n++ < 30) PGLOG("[penguin] landing at vx %.2f (state %u, asked %u): the belly slide goes on\n", vx, cur, to);
+                pg_p[i].slide_jump = pg_p[i].slide_fall = 0;
+                pg_p[i].sliding = 0;  // (penguin_step starts it again from this speed)
+                x[1] = ST_SLIP;
+                return 0;
             }
     // ---- (2026-12-22) the belly slide lying down: a crouch at running speed becomes the game's slide on the belly/
     // back (cState_Slip, the slope slide), held on flat ground by penguin_step; a crouch asked for during it (the

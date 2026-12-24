@@ -50,7 +50,9 @@ Comprobado en el juego:
     Diego era de antes de recargar v5 (Mario ya colgado por v4); v6 = v5 + registros + penguin_unstick. Probar con
     una caída nueva (Make → Play). **Registro de Diego (18:48): todas las caídas aterrizan** (también los saltos desde
     el deslizamiento, estado 7 → 8). Falta que Diego lo confirme de palabra. Diego 19:05: al caer o saltar desde el
-    deslizamiento debe seguir la animación de barriga → agente v7.
+    deslizamiento debe seguir la animación de barriga → v7 (notas/pinguino_v5.md): gancho en playAnim
+    main+0x155e6e0 que pide "slip" en salto agachado/caída que vienen del deslizamiento; borde → cae con la velocidad
+    y caja baja; aterrizaje rápido → sigue deslizando. Desplegado 19:09, sin probar (penguin_slide_air_pose=0 lo quita).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -88,6 +90,7 @@ Comprobado en el juego:
    19:10: Diego rechazó la tarjeta de control total (no reiniciar ahora). logo3 + estilos.dll con tiempos de
    búsqueda (ps_find "MB searched in ms") listos en subir/logo3/, sin subir: esperar a que Diego diga cuándo.
    No subir LayoutEdit.pack con el juego abierto (el índice de romfs guarda el tamaño del arranque).
+   Diego 19:08: "prefiero tomarlo yo, por ahora": no pedir control total; él reinicia y me avisa antes para subir.
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
