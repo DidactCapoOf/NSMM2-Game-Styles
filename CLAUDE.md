@@ -41,8 +41,11 @@ Comprobado en el juego:
     registro de Diego (24-12 15:19, 3 trajes "stays put").
   - Textura: **arreglada y confirmada por Diego** (24-12 15:48). Causa: triángulos del Wii en orden contrario
     (modelos.bin v4, penguin_model.py invierte las caras).
-  - Diego 15:48, pendiente (agente → notas/pinguino_v5.md): caída infinita al salir de un borde deslizándose; al
-    saltar desde el deslizamiento debe mantener caja baja y pose; el objeto quieto gira sobre sí mismo (bellota).
+  - Diego 15:48: caída infinita al salir de un borde deslizándose; al saltar desde el deslizamiento mantener caja
+    baja y pose; el objeto quieto gira (bellota). penguin v5 (notas/pinguino_v5.md) desplegado 24-12 15:57, sin
+    probar: sin comprobación de planeo (main+0x15c2f60) con el traje; salto → salto agachado (pose de agachado, no
+    la de barriga); objeto sin la animación "wait" (giro). Opciones ini: penguin_no_glide, penguin_slide_jump,
+    penguin_item_spin.
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -60,6 +63,8 @@ Comprobado en el juego:
    del menú (LOGOSET con LR main+0x18c8db8, sí se engancha) con una textura propia NSMB_LogoU_00^c.
    "Solo carga el Wii si antes cargo NSMBU": el filtro de 6 s tras volver al editor tiraba sus pulsaciones desde otro
    estilo. Arreglado (solo filtra si el Wii ya es el estilo actual), desplegado 24-12 15:50, sin probar.
+   Enfoque 3 listo en /mnt/user-data/outputs/subir/logo3/ (texturas.bin 24 reg., LayoutEdit.pack →
+   mods\nsmb_estilos\romfs\Pack\, estilos.dll). Subir los tres y reiniciar; pedido permiso a Diego (15:55).
 1. [x] Ver en el juego la pose de deslizamiento del Wii (pingüino, agacharse corriendo). **Bloqueado por la tarea 3:**
    los trajes de pingüino se escapan andando y caen antes de que Mario llegue (24-12). El nivel de pruebas actual
    se perdió al reiniciar el 24-12 (ahora el nivel está vacío, tema bosque, estilo Wii). No perder
