@@ -92,7 +92,9 @@ Comprobado en el juego:
    pingüino.
 4. [ ] Segunda página en la rueda de objetos (pedido el 23-12). La rueda admite 12 y Items usa 10: caben Flor de
    hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
-   notas/rueda_proto.c (solo registra) abriendo la rueda de Items.
+   notas/rueda_proto.c (solo registra) abriendo la rueda de Items. 24-12 18:52: rueda_trazador.dll desplegado (solo
+   registra en mods-code\rueda.log, gancho main+0x19128e0 "poner pieza en icono"). Falta: abrir la rueda de Items
+   y leer rueda.log; luego probar notas/rueda_pagina.dll (Av Pág/Re Pág, Flor de hielo y Minichampiñón).
 5. [ ] Fondos: probar subterráneo y nieve; ver el bosque tras reiniciar. (Agua y desierto bien.) Pradera: pilares
    con la mitad estirada (Diego 18:48) → agente, notas/fondos.md "pradera".
 5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
