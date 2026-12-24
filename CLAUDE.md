@@ -64,6 +64,9 @@ Comprobado en el juego:
   ladrillo) → notas/terreno.md.
 - Extracción del Wii (todo lo que SMM2 no tiene: enemigos, objetos) → notas/catalogo_wii.md, /home/claude/extraido_wii/
   (archivos de Nintendo: nunca al repositorio).
+  Hecho 24-12 18:55: catálogo de 258 archivos; 40 piezas extraídas (Flor de hielo, Minichampiñón = champiñón con
+  I_kinoko.2, 26 enemigos, 12 mecánicas) con render (notas/extraido_1/2.png). Cada pieza nueva tiene que ocupar una
+  existente de SMM2 (aspecto Wii + comportamiento con ganchos).
 - Código: FPS (notas/rendimiento.md) y segunda página de la rueda (notas/rueda.md, mod aparte).
 - Revisor → notas/revision2.md. **Las mecánicas nuevas (tarea 7) no se empiezan hasta su VISTO BUENO.**
 
