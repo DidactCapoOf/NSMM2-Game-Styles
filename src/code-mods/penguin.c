@@ -108,6 +108,7 @@ typedef struct {
     int penguin;           // (this frame: the Penguin Suit is on)
     float target;          // the slide's speed (|px/frame|)
     int slide_frames;      // (frames since the slide started)
+    int slide_over;        // (v8) the slide ended on the ground (wall / slowed down): the next crouch asked becomes standing
     uint32_t last_state, last_form, last_style;
     float last_vx;
     int flat;              // (the low hitbox bit was set by us for this slide)
@@ -127,6 +128,8 @@ static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose 
 static int pg_slide_hitbox = 1;
 static int pg_slide_ceiling = 0;
 static int pg_unstick = 1;       // (v6) Fall on the ground for 20 frames: the ground bit cleared once (the landing again)
+static int pg_no_wallcling = 1;  // (v8) no acorn wall cling (state 53) for the Penguin Suit: no endless fall at walls
+static int pg_stand_after = 1;   // (v8) the belly slide's end (wall or slowed down): Mario stands up, as in the Wii
 static int pg_no_glide = 1;      // (v5) the acorn's glide check is not run for the Penguin Suit (the endless fall)
 static int pg_slide_air_pose = 1; // (v7) jump/fall out of the belly slide: the slide's pose ("slip" = M_slip) kept
 static int pg_slide_jump = 1;    // (v5) a jump out of the belly slide stays low (the game's crouch jump), speed kept
@@ -142,7 +145,7 @@ static void pg_load(void) {
     pg_loaded = 1;
     pg_ini_mtime = pg_mtime();
     pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1, pg_slide_hitbox = 1;
-    pg_no_glide = 1, pg_slide_jump = 1, pg_item_spin = 0;
+    pg_no_glide = 1, pg_slide_jump = 1, pg_item_spin = 0, pg_no_wallcling = 1, pg_stand_after = 1;
     const char *ini = pg_ini();
     FILE *f = fopen(ini, "r");
     if (f) {
@@ -157,6 +160,8 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_slide_hitbox=", 21)) pg_slide_hitbox = atoi(line + 21);
             else if (!strncmp(line, "penguin_slide_ceiling=", 22)) pg_slide_ceiling = atoi(line + 22);
             else if (!strncmp(line, "penguin_no_glide=", 17)) pg_no_glide = atoi(line + 17) != 0;
+            else if (!strncmp(line, "penguin_no_wallcling=", 21)) pg_no_wallcling = atoi(line + 21) != 0;
+            else if (!strncmp(line, "penguin_stand_after=", 20)) pg_stand_after = atoi(line + 20) != 0;
             else if (!strncmp(line, "penguin_unstick=", 16)) pg_unstick = atoi(line + 16) != 0;
             else if (!strncmp(line, "penguin_slide_jump=", 19)) pg_slide_jump = atoi(line + 19) != 0;
             else if (!strncmp(line, "penguin_slide_air_pose=", 23)) pg_slide_air_pose = atoi(line + 23) != 0;
@@ -167,8 +172,9 @@ static void pg_load(void) {
     if (getenv("RECOMP_MOD_PENGUIN")) pg_on = atoi(getenv("RECOMP_MOD_PENGUIN")) != 0;
     if (pg_debug && !pg_log) pg_log = fopen("penguin_debug.log", "w");
     if (pg_log) {
-        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d air_pose=%d (v7)\n",
-                pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin, pg_unstick, pg_slide_air_pose);
+        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d air_pose=%d no_wallcling=%d stand_after=%d (v8)\n",
+                pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin, pg_unstick, pg_slide_air_pose,
+                pg_no_wallcling, pg_stand_after);
         fflush(pg_log);
     }
 }
@@ -324,6 +330,7 @@ void penguin_step(uint64_t player) {
         p->slide_fall = 0;
         hb_flat_off(p, player, "no Penguin Suit", st);
     } else {
+        if (st != ST_SLIP) p->slide_over = 0;  // (v8: only the crouch asked by Slip right after the slide's end)
         // ---- belly slide
         int crouch = st == ST_CROUCH || st == ST_CROUCH_WALK || (pg_slide_pose && st == ST_SLIP);
         if (pg_slide && crouch && ground) {
@@ -343,6 +350,7 @@ void penguin_step(uint64_t player) {
                 if (fabsf(vx) < 0.05f && fabsf(p->last_vx) >= 0.5f) {  // (a wall stopped it)
                     PGLOG("[penguin] belly slide stopped by a wall\n");
                     p->sliding = 0;
+                    p->slide_over = 1;
                 } else if (++p->slide_frames > SLIDE_HOLD && (p->target -= SLIDE_FRICTION) < SLIDE_START &&
                            pg_slide_ceiling && pg_slide_hitbox && hb_ceiling(player)) {
                     // (as in the Wii: lying under a ceiling too low to stand up, it keeps sliding at the slowest speed)
@@ -357,6 +365,7 @@ void penguin_step(uint64_t player) {
                     // stops by itself, unless a jump or a wall ends it first)
                     PGLOG("[penguin] belly slide slowed down to a stop after %d frames\n", p->slide_frames);
                     p->sliding = 0;
+                    p->slide_over = 1;
                 } else {
                     float cur = fabsf(p->last_vx) > fabsf(vx) ? fabsf(p->last_vx) : fabsf(vx);  // (no braking)
                     cur = cur < p->target ? (cur + SLIDE_ACCEL > p->target ? p->target : cur + SLIDE_ACCEL) : p->target;
@@ -430,6 +439,15 @@ void penguin_step(uint64_t player) {
 // state 2, vy -0.160, then only "the acorn's state 52 -> dropped"). Now, for the Penguin Suit, the check is not run
 // (result 0: nothing changed), except its first part, which asks for state 0x8d on its own conditions (kept as is).
 #define GLIDE_CHECK 0x70015c2f60ull
+// (v8, 2026-12-24) the Super Acorn's wall cling, main+0x15c3940(player, side): asked by the player's wall check
+// main+0x15e6ce0 (reached through the vtable from the air states). For form 13 touching a wall in the air the check
+// asks the player's changeState wrapper main+0x15e3fb0 for state 53 (cState_FlyingWallStick) and returns 1, so the
+// air state stops its update. The wrapper resets part of the player (+0x27c, +0x2478, +0x27c0...) BEFORE
+// changeState: when pg_change_state then dropped 53 (Mario already in Fall), Mario was left half reset in Fall and
+// never landed (Diego 2026-12-24 19:30, his log: "change 2 -> 53 SKIPPED", vx 3.0 -> 0.08, then "stuck in Fall on
+// the ground" for good, +0x2308 = 07). For the Penguin Suit this check answers 0 (no cling), so the wall check
+// returns 0 without asking anything and Fall/the jump go on (and land) as for a form without the cling.
+#define WALLCLING_CHECK 0x70015c3940ull
 // (v5) the acorn item plays its model's "wait" animation (main+0x1355cf0, slot 0x600 of ItemMusasabi's vtable; the
 // mushroom's is main+0x1354a80): the NSMBU acorn's idle spin. The Penguin Suit stands still, as in the Wii.
 #define ITEM_WAIT_ANIM 0x7001355cf0ull
@@ -447,13 +465,13 @@ static int pg_ini_int(const char *key, int def) {
 }
 PG_EXPORT int mod_hook_list(uint64_t *out, int max) {
     int n = 0;
-    const uint64_t H[] = {CHANGE_STATE, GLIDE_CHECK, ITEM_WAIT_ANIM, PLAY_ANIM, CC_REGISTER};
-    int count = pg_ini_int("penguin_slide_hitbox", 1) >= 2 ? 5 : 4;
+    const uint64_t H[] = {CHANGE_STATE, GLIDE_CHECK, ITEM_WAIT_ANIM, PLAY_ANIM, WALLCLING_CHECK, CC_REGISTER};
+    int count = pg_ini_int("penguin_slide_hitbox", 1) >= 2 ? 6 : 5;
     for (; n < count && n < max; n++) out[n] = H[n];
     return n;
 }
 // ---- (2026-12-24 perf) calls per second of each hook, every 10 s in mods-code\\perf.log (Diego: red Koopas, 35 fps)
-static volatile LONG64 perf_n[5];
+static volatile LONG64 perf_n[6];
 static ULONGLONG perf_t0;
 static void perf_tick(void) {
     ULONGLONG now = GetTickCount64();
@@ -462,11 +480,11 @@ static void perf_tick(void) {
     double s = (now - perf_t0) / 1000.0;
     FILE *f = fopen("mods-code\\perf.log", "a");
     if (f) {
-        fprintf(f, "[penguin] calls/s: changeState %.0f  glide %.0f  item_wait %.0f  cc_register %.0f  play_anim %.0f\n",
-                perf_n[0] / s, perf_n[1] / s, perf_n[2] / s, perf_n[3] / s, perf_n[4] / s);
+        fprintf(f, "[penguin] calls/s: changeState %.0f  glide %.0f  item_wait %.0f  cc_register %.0f  play_anim %.0f  wallcling %.0f\n",
+                perf_n[0] / s, perf_n[1] / s, perf_n[2] / s, perf_n[3] / s, perf_n[4] / s, perf_n[5] / s);
         fclose(f);
     }
-    for (int i = 0; i < 5; i++) perf_n[i] = 0;
+    for (int i = 0; i < 6; i++) perf_n[i] = 0;
     perf_t0 = now;
 }
 // ---- (2026-12-22, finding the items' states) every actor's state machine goes through this changeState: the first
@@ -630,6 +648,18 @@ static int glide_check(uint64_t *x) {
     x[0] = 0;
     return 1;
 }
+static int wallcling_check(uint64_t *x) {
+    if (!pg_no_wallcling) return 0;
+    uint64_t player = x[0];
+    PgPlayer *p = NULL;
+    for (int i = 0; i < 4; i++) if (pg_p[i].player && pg_p[i].player == player) p = &pg_p[i];
+    if (!p || !p->penguin) return 0;
+    static unsigned n;
+    if (n++ < 10) PGLOG("[penguin] the acorn's wall cling skipped (state %u, vx %.3f, wall bits %02x): no state 53\n",
+                        LD32(player + PG_STATE), pg_getf(player + PG_VX), LD8(player + 0x230a));
+    x[0] = 0;
+    return 1;
+}
 static int item_wait_anim(uint64_t *x) {
     if (pg_item_spin || !st_readable(x[0], 0x40) || LD64(x[0]) != ITEM_ACORN_VTABLE) return 0;
     uint64_t sp = LD64(PG_STYLE_PTR), info = sp && st_readable(sp + 0x30, 8) ? LD64(sp + 0x30) : 0;
@@ -676,8 +706,10 @@ static int play_anim(uint64_t *x) {
 static int pg_change_state(uint64_t *x);
 PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
-    perf_n[addr == CHANGE_STATE ? 0 : addr == GLIDE_CHECK ? 1 : addr == ITEM_WAIT_ANIM ? 2 : addr == PLAY_ANIM ? 4 : 3]++;
+    perf_n[addr == CHANGE_STATE ? 0 : addr == GLIDE_CHECK ? 1 : addr == ITEM_WAIT_ANIM ? 2 : addr == PLAY_ANIM ? 4 :
+           addr == WALLCLING_CHECK ? 5 : 3]++;
     if (addr == PLAY_ANIM) return play_anim(x);
+    if (addr == WALLCLING_CHECK) return wallcling_check(x);
     if (addr == CC_REGISTER) return hb_cc_register(x[0]);
     if (addr == GLIDE_CHECK) return glide_check(x);
     if (addr == ITEM_WAIT_ANIM) return item_wait_anim(x);
@@ -757,6 +789,19 @@ static int pg_change_state(uint64_t *x) {
                 x[1] = ST_SLIP;
                 return 0;
             }
+    // ---- (v8) the belly slide is over (a wall stopped it, or it slowed down to a stop): in the Wii Mario gets up;
+    // the game's Slip asks for a crouch (5) or the slide's end, which become standing (1, the walk/wait state) unless
+    // a low ceiling keeps him down (+0x230c bit 7) or he is off the ground. Down still held crouches again by itself.
+    if (pg_stand_after && (to == ST_CROUCH || to == ST_CROUCH_WALK) && LD32(player + PG_STATE) == ST_SLIP)
+        for (int i = 0; i < 4; i++)
+            if (pg_p[i].player == player && pg_p[i].penguin && !pg_p[i].sliding && pg_p[i].slide_over) {
+                if (!(LD8(player + PG_GROUND) & 1) || (LD8(player + PG_CEIL_WORD) & PG_CEIL)) break;
+                pg_p[i].slide_over = 0;
+                static unsigned n;
+                if (n++ < 30) PGLOG("[penguin] the belly slide is over: Mario stands up (asked %u -> 1)\n", to);
+                x[1] = ST_WALK;
+                return 0;
+            }
     // ---- (2026-12-22) the belly slide lying down: a crouch at running speed becomes the game's slide on the belly/
     // back (cState_Slip, the slope slide), held on flat ground by penguin_step; a crouch asked for during it (the
     // slide's own end on flat ground) keeps it sliding. Off with penguin_slide_pose=0.
@@ -786,12 +831,15 @@ static int pg_change_state(uint64_t *x) {
     for (int i = 0; i < 4; i++)
         if (pg_p[i].player == player && pg_p[i].penguin) {
             // (skipping the change left Mario half in the acorn's state: falling pose for good, 2026-12-20. Now a
-            // real change to plain falling; when he already falls, the request is dropped)
+            // real change, ALWAYS: the player's wrapper main+0x15e3fb0 has already reset part of Mario before
+            // changeState, so a dropped request left him half reset in Fall, never landing (v8, Diego 19:30). On the
+            // ground it becomes the landing, in the air plain falling (Fall again if he already falls: its init
+            // sets him up again))
             uint32_t cur = LD32(player + PG_STATE);
+            int on_ground = LD8(player + PG_GROUND) & 1;
             static unsigned n;
-            if (n++ < 50) PGLOG("[penguin] the acorn's state %u -> %s (state %u)\n", to, cur == ST_FALL ? "dropped" : "fall", cur);
-            if (cur == ST_FALL) return 1;
-            x[1] = ST_FALL;
+            if (n++ < 50) PGLOG("[penguin] the acorn's state %u -> %s (state %u)\n", to, on_ground ? "landing" : "fall", cur);
+            x[1] = on_ground ? ST_LANDING : ST_FALL;
             return 0;
         }
     return 0;

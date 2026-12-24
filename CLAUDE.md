@@ -53,6 +53,11 @@ Comprobado en el juego:
     deslizamiento debe seguir la animación de barriga → v7 (notas/pinguino_v5.md): gancho en playAnim
     main+0x155e6e0 que pide "slip" en salto agachado/caída que vienen del deslizamiento; borde → cae con la velocidad
     y caja baja; aterrizaje rápido → sigue deslizando. Desplegado 19:09, sin probar (penguin_slide_air_pose=0 lo quita).
+    Diego 19:30: pegado a la pared → caída sin fin. v8 (desplegada 19:37, sin probar): la comprobación de pared
+    main+0x15e6ce0 pedía 53 vía main+0x15e3fb0 (reinicia parte de Mario) y al descartarlo quedaba a medias; gancho en
+    main+0x15c3940 (¿puede agarrarse?) → 0 con el traje; 51-53 ya no se descartan (aterrizaje o caída real); al
+    acabar el deslizamiento se pone de pie. Opciones: penguin_no_wallcling, penguin_stand_after. PENDIENTE: salto de
+    pared del Wii (todas las formas lo tienen en el Wii; ahora el pingüino no se agarra).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
