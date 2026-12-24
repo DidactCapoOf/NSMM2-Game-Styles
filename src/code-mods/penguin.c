@@ -29,6 +29,9 @@
 #include <sys/stat.h>
 
 #define LD32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#ifndef LD8
+#define LD8(a) (*(volatile uint8_t *)(uintptr_t)(a))
+#endif
 #define LD64(a) (*(volatile uint64_t *)(uintptr_t)(a))
 #define ST32(a, v) (*(volatile uint32_t *)(uintptr_t)(a) = (uint32_t)(v))
 #ifdef _WIN32
@@ -110,6 +113,9 @@ typedef struct {
     int flat;              // (the low hitbox bit was set by us for this slide)
     int flat_logged;       // (the flatter box was logged for this slide)
     int ceil_kept;         // (the slide was kept going under a low ceiling)
+    int air_frames;        // (v6) frames in an air state (Fall/Jump/crouch jump/glide) in a row
+    int fall_ground;       // (v6) frames in Fall with the ground bit set
+    int unstick_n;         // (v6) times the ground bit was cleared to let the landing happen again
     int slide_jump;        // (2026-12-24 v5) a jump out of the belly slide: its direction (+1/-1), 0 none
     float jump_speed;      // ... the slide's speed, kept through the jump
 } PgPlayer;
@@ -118,6 +124,7 @@ static PgPlayer pg_p[4];
 static int pg_loaded, pg_on, pg_debug, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1;
 static int pg_slide_hitbox = 1;
 static int pg_slide_ceiling = 0;
+static int pg_unstick = 1;       // (v6) Fall on the ground for 20 frames: the ground bit cleared once (the landing again)
 static int pg_no_glide = 1;      // (v5) the acorn's glide check is not run for the Penguin Suit (the endless fall)
 static int pg_slide_jump = 1;    // (v5) a jump out of the belly slide stays low (the game's crouch jump), speed kept
 static int pg_item_spin = 0;     // (v5) 0: the Penguin Suit item does not play the acorn's spinning 'wait' animation  // (2026-12-24 15:19: on, Diego's Mario slid for ever: the "low ceiling" bit is not that; off until checked)  // 0 off, 1 the crouch box while sliding, 2 lower still (FLAT_SCALE)
@@ -147,6 +154,7 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_slide_hitbox=", 21)) pg_slide_hitbox = atoi(line + 21);
             else if (!strncmp(line, "penguin_slide_ceiling=", 22)) pg_slide_ceiling = atoi(line + 22);
             else if (!strncmp(line, "penguin_no_glide=", 17)) pg_no_glide = atoi(line + 17) != 0;
+            else if (!strncmp(line, "penguin_unstick=", 16)) pg_unstick = atoi(line + 16) != 0;
             else if (!strncmp(line, "penguin_slide_jump=", 19)) pg_slide_jump = atoi(line + 19) != 0;
             else if (!strncmp(line, "penguin_item_spin=", 18)) pg_item_spin = atoi(line + 18) != 0;
         }
@@ -155,8 +163,8 @@ static void pg_load(void) {
     if (getenv("RECOMP_MOD_PENGUIN")) pg_on = atoi(getenv("RECOMP_MOD_PENGUIN")) != 0;
     if (pg_debug && !pg_log) pg_log = fopen("penguin_debug.log", "w");
     if (pg_log) {
-        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d (v5)\n",
-                pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin);
+        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d (v6)\n",
+                pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin, pg_unstick);
         fflush(pg_log);
     }
 }
@@ -280,6 +288,32 @@ void penguin_step(uint64_t player) {
     // (the Penguin Suit: the Super Acorn's form, in the NSMB Wii style)
     int penguin = style == PG_STYLE_NSMBU && form == PG_FORM_FLYING && pg_wii();
     p->penguin = penguin;
+    // ---- (v6, 2026-12-24) the endless fall: a log of every frame once Penguin Mario has been in the air 30 frames,
+    // and a way out of Fall when Mario is already on the ground (Diego's v5 log: state 2, vy -0.5, ground 1, again
+    // and again: standing on the floor, still in Fall, no landing)
+    if (penguin) {
+        int air = st == ST_FALL || st == ST_JUMP || st == ST_CROUCH_JUMP || (st >= 51 && st <= 53);
+        p->air_frames = air ? p->air_frames + 1 : 0;
+        if (p->air_frames > 30) {
+            static unsigned nair;
+            if (nair++ < 240)
+                PGLOG("[penguin] air %d: state %u vx %.3f vy %.3f +0x2308 %02x +0x230c %02x +0x230a %02x +0x27e0 %u +0x480 %08x\n",
+                      p->air_frames, st, vx, pg_getf(player + PG_VY), LD8(player + 0x2308), LD8(player + 0x230c),
+                      LD8(player + 0x230a), LD32(player + 0x27e0), LD32(player + 0x480));
+        }
+        p->fall_ground = (st == ST_FALL && (LD8(player + 0x2308) & 1)) ? p->fall_ground + 1 : 0;
+        if (pg_unstick && p->fall_ground >= 20 && p->unstick_n < 50) {
+            // (the ground bits are the terrain's, rebuilt every frame: cleared, the next frame sets them again, and the
+            // landing comes from that change, as after any fall)
+            uint8_t g = LD8(player + 0x2308);
+            *(volatile uint8_t *)(uintptr_t)(player + 0x2308) = (uint8_t)(g & ~3u);
+            p->unstick_n++;
+            p->fall_ground = 0;
+            PGLOG("[penguin] stuck in Fall on the ground for 20 frames: ground bits %02x -> %02x (time %d)\n", g,
+                  (unsigned)(g & ~3u), p->unstick_n);
+        }
+    } else
+        p->air_frames = p->fall_ground = 0;
     if (!penguin) {
         p->sliding = 0;
         p->slide_jump = 0;
@@ -571,7 +605,15 @@ PG_EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     PgPlayer *p = NULL;
     for (int i = 0; i < 4; i++) if (pg_p[i].player && pg_p[i].player == player) p = &pg_p[i];
     if (p) hb_ceiling_redirect(player, x);
+    uint32_t asked = (uint32_t)x[1];
     int skip = pg_change_state(x);
+    if (p && p->penguin) {  // (v6: every request for Penguin Mario, what was asked and what was done)
+        static unsigned nreq;
+        if (nreq++ < 300)
+            PGLOG("[penguin] change %u -> %u%s%s (vy %.3f, ground bits %02x)\n", LD32(player + PG_STATE), asked,
+                  skip ? " SKIPPED" : "", (!skip && (uint32_t)x[1] != asked) ? " (redirected)" : "",
+                  pg_getf(player + PG_VY), LD8(player + 0x2308));
+    }
     // (leaving the slide: back to the normal box before the next state's init runs; a crouch sets it again itself)
     if (p && p->flat && !skip && (uint32_t)x[1] != ST_SLIP) hb_flat_off(p, player, "state change", (uint32_t)x[1]);
     return skip;

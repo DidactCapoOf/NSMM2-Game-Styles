@@ -46,7 +46,9 @@ Comprobado en el juego:
     probar: sin comprobación de planeo (main+0x15c2f60) con el traje; salto → salto agachado (pose de agachado, no
     la de barriga); objeto sin la animación "wait" (giro). Opciones ini: penguin_no_glide, penguin_slide_jump,
     penguin_item_spin. Diego 15:58 con v5: "sigue cayendo infinitamente" (3.er intento → agente v6, analizar el
-    update de Fall antes de tocar nada; registro por fotograma en el aire).
+    update de Fall antes de tocar nada; registro por fotograma en el aire). v6 desplegada 16:04: el registro de
+    Diego era de antes de recargar v5 (Mario ya colgado por v4); v6 = v5 + registros + penguin_unstick. Probar con
+    una caída nueva (Make → Play).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
@@ -54,6 +56,15 @@ Comprobado en el juego:
   archivo si mat_mode falla (devuelve el original).
 - Música Wii escrita (banco + streams); no comprobada de oído.
 
+
+## Equipo de agentes (pedido de Diego 24-12 16:03)
+
+- Diseño (mezcla de texturas, bloques según el ambiente) → notas/diseno.md. Terreno (resolución, costuras, ? y
+  ladrillo) → notas/terreno.md.
+- Extracción del Wii (todo lo que SMM2 no tiene: enemigos, objetos) → notas/catalogo_wii.md, /home/claude/extraido_wii/
+  (archivos de Nintendo: nunca al repositorio).
+- Código: FPS (notas/rendimiento.md) y segunda página de la rueda (notas/rueda.md, mod aparte).
+- Revisor → notas/revision2.md. **Las mecánicas nuevas (tarea 7) no se empiezan hasta su VISTO BUENO.**
 
 ## Tareas (en orden; marca [x] al terminar)
 
@@ -84,7 +95,7 @@ Comprobado en el juego:
 5b. [ ] Terreno: poca resolución y costuras entre piezas; ? y ladrillo más bonitos (Diego 15:48). Agente →
    notas/terreno.md.
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
-7. [ ] Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
+7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
 8. [ ] NSMB DS: prácticamente sin empezar (la mitad del proyecto).
 
