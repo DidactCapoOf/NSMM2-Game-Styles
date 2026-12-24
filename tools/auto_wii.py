@@ -277,12 +277,13 @@ def up_cell(c24):
 _upctx = {}
 
 
-def up_ctx(c24, roles, f, var):
+def up_ctx(c24, roles, f, var, side=None):
     """24 px cell -> 64 px, scaled inside a 3x3 block of the Wii cells that normally sit around it (across a closed
     side: the neighbour of the same row/column type, e.g. top next to top, fill under top; nothing past an open
     side), hq3x, centre 72 px -> 64. (2026-12-24: the old context, the same cell left and right and plain fill above
     and below, plus the bilinear x4, left a light line at every cell edge: Diego's "mal continuados".)"""
-    key = (c24.tobytes(), f['T'], f['B'], f['L'], f['R'], var % 12)
+    key = (c24.tobytes(), f['T'], f['B'], f['L'], f['R'], var % 12,
+           None if side is None else tuple(None if v is None else v.tobytes() for v in side))
     if key not in _upctx:
         m = Image.new('RGBA', (72, 72), (0, 0, 0, 0))
         for dy in (-1, 0, 1):
@@ -291,6 +292,8 @@ def up_ctx(c24, roles, f, var):
                     continue
                 if dx == 0 and dy == 0:
                     c = c24
+                elif side is not None and dy == 0 and side[(dx + 1) // 2] is not None:
+                    c = side[(dx + 1) // 2]  # (v3: the real neighbour beside a pillar's foot: grass, not bare fill)
                 else:
                     g = dict(f)
                     if dx:
@@ -300,8 +303,59 @@ def up_ctx(c24, roles, f, var):
                     c = cell24(roles, g, var + dx + dy)
                 m.alpha_composite(c.convert('RGBA'), ((dx + 1) * 24, (dy + 1) * 24))
         u = hq_up(m, 3)  # 216 x 216
-        _upctx[key] = u.crop((72, 72, 144, 144)).resize((64, 64), Image.LANCZOS)
+        cell = u.crop((72, 72, 144, 144)).resize((64, 64), Image.LANCZOS)
+        if SHARPEN:  # (v3: the game shows these 64 px cells 1.5-2.3x bigger; a light unsharp mask on the colour
+            from PIL import ImageFilter  # keeps the Wii's edges crisp after that magnification)
+            a = cell.split()[3]
+            cell = cell.convert('RGB').filter(ImageFilter.UnsharpMask(*SHARPEN)).convert('RGBA')
+            cell.putalpha(a)
+        _upctx[key] = cell
     return _upctx[key]
+
+
+SHARPEN = (1.2, 90, 2)  # (radius, percent, threshold) or None
+
+
+# ---- (v3, 2026-12-24 noche) Diego 19:06: "las texturas no coinciden bien". Where a pillar or a block stands on the
+# ground, the cells under its edges got the Wii's inner-corner grass (round, puffy tufts, tiles 50/51), unlike the
+# spiky grass of the top cells beside them: the ground's grass line looked cut into separate pieces at every pillar
+# foot. Now those cells take the top tile's own grass, continuous with their neighbours, and end (where the grass
+# runs under a wider block) with the round end of the Wii's corner tile, as a platform's end does.
+INNER_T_GRASS = True
+
+
+def inner_grass(c24, roles, want):
+    """want: ['ir'] grass comes in from the left (it ends inside, on the right), ['il'] from the right, both: the
+    top tile's grass across the whole cell (under a one-block-wide pillar). The top tile's own dirt goes under its
+    grass (same layers as the top cells beside it); where the grass ends, the corner tile's round end."""
+    b = np.asarray(c24.convert('RGBA')).copy()
+    top = np.asarray(roles['top'][0].convert('RGBA'))
+    op = top[..., 3] > 128
+    tm = wg.green_mask(top.astype(np.float32))
+    dirt = top.copy()  # (the top tile with its grass pixels replaced by the dirt just below them, per column)
+    for x in range(24):
+        ys = np.nonzero(op[:, x] & ~tm[:, x])[0]
+        if len(ys):
+            dirt[:ys[0], x] = top[ys[0], x]
+            dirt[tm[:, x], x] = top[ys[0], x]
+    if len(want) == 2:
+        b[op] = top[op]
+        b[~op] = dirt[~op]
+        return Image.fromarray(b, 'RGBA')
+    k = want[0]
+    cap = np.asarray(roles['tr' if k == 'ir' else 'tl'][0].convert('RGBA'))
+    cm = wg.green_mask(cap.astype(np.float32))
+    side = np.zeros((24, 24), bool)
+    if k == 'ir':
+        side[:, :12] = True   # (left half: the top tile as it is; right half: its dirt and the corner's grass end)
+    else:
+        side[:, 12:] = True
+    b[side] = top[side]
+    b[side & ~op] = dirt[side & ~op]
+    b[~side] = dirt[~side]
+    cm &= ~side
+    b[cm] = cap[cm]
+    return Image.fromarray(b, 'RGBA')
 
 
 def convert_theme(theme, plan):
@@ -311,6 +365,10 @@ def convert_theme(theme, plan):
     src = Image.open(WORK + f'wu/WU_Field_{theme}.png').convert('RGBA')
     out = src.copy()
     roles = wii_roles(tsname) if layout is NOHARA else None
+    # (v3: the top tile's grass at pillar feet only where the theme's top is grass: plain, water, athletic, woods;
+    # stone, sand and snow keep their own inner-corner tiles)
+    v3 = bool(roles) and INNER_T_GRASS and wg.green_mask(
+        np.asarray(roles['top'][0].convert('RGBA')).astype(np.float32)).mean() > .05
     if roles:  # (the slopes and pipes below take the real top and fill tiles too)
         p = dict(p)
         p[('body', 'top')] = up_cell(roles['top'][0]).resize((96, 96), Image.LANCZOS)
@@ -332,7 +390,19 @@ def convert_theme(theme, plan):
                     want = [inner]
                 elif not inner and gl > .1 and gr > .1:
                     want = ['ir', 'il']
-                if want:
+                if v3 and inner and not any(f.values()):  # (a closed inner cell: fill + the top's grass)
+                    c24 = cell24(roles, f, c + r)
+                    want = [inner]
+                if want and v3:
+                    c24 = inner_grass(c24, roles, want)
+                    gfill = inner_grass(cell24(roles, dict(T=False, B=False, L=False, R=False), c + r), roles,
+                                        ['ir', 'il'])
+                    side = [gfill if (len(want) == 2 or want[0] == 'ir') else None,
+                            gfill if (len(want) == 2 or want[0] == 'il') else None]
+                    side = [None if f['L'] else side[0], None if f['R'] else side[1]]
+                    out.paste(up_ctx(c24, roles, f, c + r, side), (c * 64, r * 64))
+                    continue
+                elif want:
                     b = np.asarray(c24.convert('RGBA')).copy()
                     for k in want:
                         g = np.asarray(roles[k][0].convert('RGBA'))

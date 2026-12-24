@@ -124,7 +124,9 @@ Comprobado en el juego:
    queda); noches sin cambio de tono. Desplegado (20 WW_Field + FieldAnime_Dark). Pendiente (código): bloques de
    nieve propios y ? azul solo en subterráneo (cambiar el pack en memoria por tema).
    Diego 19:06: piezas que no casan (SMM2 repite la misma pieza central; las del Wii no son continuas consigo
-   mismas) y poco nítido. Agente terreno v3 (piezas tileables + Real-ESRGAN sobre hojas enteras).
+   mismas) y poco nítido. Terreno v3 (notas/terreno.md v3): el corte era el césped del suelo al pie de pilares/bloques
+   (matas de esquina interior del Wii) → inner_grass en auto_wii.py; máscara de enfoque tras hq3x (Real-ESRGAN
+   descartado: contornos oscuros). 20 WW_Field subidos 24-12 19:30; se activa NSMBU → Wii. Falta verlo.
 6. [ ] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
 7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
