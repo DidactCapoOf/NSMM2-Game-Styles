@@ -1282,7 +1282,10 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (id2 == 0xffffffffu) {  // (the Wii/DS button reaches this one too: same rewrite as below)
             int v = which_pane(R64(ev + 0x08));
             if (v == 2 && !ds_ready()) return 0;
-            if (v && !menu_armed && applied == v) return 0;
+            {   // (2026-12-25: and only when the editor really is in NSMBU's slot: after a restart it can open in 3D World)
+                uint64_t e0 = R64(x[0] + 0x48);
+                if (v && !menu_armed && applied == v && !(guest_ptr(e0) && R32(e0 + 0x16c4) != 3)) return 0;
+            }
             if (v) {
                 W32(ev + 0x10, NSMBU_BTN);
                 id2 = NSMBU_BTN;
@@ -1335,7 +1338,11 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         // (2026-12-24 15:48: only when that style is already the current one: the editor's own press at its start
         // is on the current style's button; a press on NSMB Wii from another style is the player's, even at once
         // (Diego's three presses from SMW, right after coming back from Play, were all dropped))
-        if (v && !menu_armed && applied == v) {
+        // (2026-12-25 17:56: the game was restarted and the editor opened in 3D World with "applied" still Wii: five of
+        // Diego's presses on NSMB Wii were dropped. The editor's current style decides now.)
+        uint64_t ed0 = guest_ptr(x[0]) ? R64(x[0] + 0x48) : 0;
+        int other = guest_ptr(ed0) && R32(ed0 + 0x16c4) != 3;
+        if (v && !menu_armed && applied == v && !other) {
             static int ng;
             if (ng++ < 20) LOG("[estilos] %s press ignored at %llu ms: the editor's own, at its start\n",
                                v == 1 ? "Wii" : "DS", (unsigned long long)GetTickCount64());

@@ -14,7 +14,7 @@ lleva 2 intentos sin avanzar, apúntalo aquí y pasa a otra.
   Nintendo. La página `index.html` muestra el porcentaje; recalcúlalo con criterio estricto (26 % a 23-12-2026).
 - Diego quiere que siga trabajando sin parar y que juegue yo mismo y lea los registros.
 
-## Estado (actualizado 24-12-2026)
+## Estado (actualizado 25-12-2026)
 
 Comprobado en el juego:
 
@@ -110,6 +110,17 @@ Comprobado en el juego:
 - Sesión de Diego 25-12 11:37-11:42 (registro): 60 fps estables tras quitar VirtualQuery; salto de pared del pingüino
   funciona ("wall check: the plain wall slide", 53 → 23).
 
+- **Partida de Diego 25-12 17:54-18:00 (registro, /home/claude/logs_2512/):** 60 fps salvo cargas. Pingüino v9
+  confirmado en el registro: todas las caídas y saltos acaban, sigue deslizando al aterrizar, pose de barriga en el
+  aire pedida, se para y se pone de pie en la pared (falta que Diego diga si se ve bien). La página 2 de la rueda no
+  se usó (o no se registró). DS: pulsado 3 veces, nunca cargó: respondió No a "se borrará el nivel" (2) y la 3.ª
+  reinició el juego con la pregunta abierta → quitar el paso por 3D World (agente estilos4).
+  Tras reiniciar, el editor abrió en 3D World con applied=1 y se tiraron 5 pulsaciones del Wii: arreglado (el filtro
+  mira editor+0x16c4 != 3), estilos.dll subido 25-12 21:56 sin probar.
+  Las 3 muertes piden 113/114 desde la máquina genérica PlayerDown (main+0x12dca54/0x12dcd20): NO usar mec_arena_lr
+  con esas direcciones (Mario sería inmortal ante todo).
+- 25-12 21:56 agentes en marcha: estilos4 (sin borrar el nivel, resaltado del menú), mecanicas3, objetos3 (hielo y
+  mini), enemigos4 (comportamiento), ds3. Entregan entradas sueltas sobre el pack v10; yo combino la v11.
 
 ## Equipo de agentes (pedido de Diego 24-12 16:03)
 
