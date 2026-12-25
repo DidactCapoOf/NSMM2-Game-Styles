@@ -249,7 +249,8 @@ EXPORT int mod_hook_list(uint64_t *out, int max) {
     int n = 0;
     if (n < max) out[n++] = FORM_REQUEST;
     if (n < max) out[n++] = CHANGE_STATE;
-    if (m_box < 0.99f && n < max) out[n++] = CC_REGISTER;  // (every actor's boxes pass there: only when used)
+    // (review 3: every actor's boxes pass there; with the mod off (mini=0, the default) it is not hooked at all)
+    if (m_on && m_box < 0.99f && n < max) out[n++] = CC_REGISTER;
     return n;
 }
 

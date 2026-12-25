@@ -63,14 +63,12 @@ static void LOG(const char *f, ...) {
     va_end(a);
 }
 typedef int (*VF)(void);
-static VF variant_fn;
 static int wii_variant(void) {  // (estilos.dll's estilos_variant(): 0 none, 1 NSMB Wii, 2 NSMB DS)
-    if (!variant_fn) {
-        HMODULE m = GetModuleHandleA("estilos.dll");
-        if (m) variant_fn = (VF)(void *)GetProcAddress(m, "estilos_variant");
-        if (!variant_fn) return 0;
-    }
-    return variant_fn() == 1;
+    // (review 3, 2026-12-25: looked up at every call, never kept: estilos.dll is reloaded while the game runs and may
+    // come back at another address; a kept pointer would call into freed code and crash the game)
+    HMODULE m = GetModuleHandleA("estilos.dll");
+    VF fn = m ? (VF)(void *)GetProcAddress(m, "estilos_variant") : NULL;
+    return fn && fn() == 1;
 }
 static void load_ini(void) {
     FILE *f = fopen("mods-code\\rueda.ini", "r");

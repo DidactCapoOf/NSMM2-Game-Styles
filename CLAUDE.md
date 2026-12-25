@@ -189,7 +189,11 @@ Comprobado en el juego:
    - Minichampiñón (notas/mini.md): mini.dll subido 19:41 (F7 0,3 s = mini en estilo Wii; salto x1,25, caída
      flotando, cajas a la mitad; mini_* en smm2mods.ini). Falta mini_item_kind (mini_debug=1 lo registra), la escala
      del modelo y la textura sin volver azul el champiñón normal. El Champiñón raro no existe en v3.0.3.
-7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
+7. [~] VISTO BUENO del revisor (notas/revision3.md, 25-12 16:56) tras desplegar el arreglo de rueda_pagina (puntero a
+   estilos_variant que quedaba colgado al recargar estilos.dll) y de mini (gancho de cajas con el mod apagado; además
+   smm2mods.ini no tiene mini=1: F7 no hacía nada). Pendiente del revisor: theme_tick puede repetir búsquedas
+   completas de 0,5-0,8 s si faltan piezas (limitar a una por carga). Agente de mecánicas lanzado (notas/mecanicas.md,
+   mod mecanicas.c, subir/mecanicas/). Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
 8. [~] NSMB DS etapa 1 DESPLEGADA 25-12 11:36 (sin probar): terreno DS (tools/auto_ds.py, hq4x de 16 a 64 px) en
    pradera, subterráneo, desierto, nieve, agua, cielo y barco (= volcán), día y noche → mods\nsmb_ds\romfs\Model\
