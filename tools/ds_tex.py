@@ -27,7 +27,8 @@ def info_list(d, off):
     return entries, names
 
 
-def decode(d, tex0):
+def decode(d, tex0, pairs=None):
+    """pairs: {texture name: palette name} from the model's materials (else by name, else by index)."""
     tex_info = tex0 + struct.unpack_from('<H', d, tex0 + 0x0E)[0]
     tex_data = tex0 + struct.unpack_from('<I', d, tex0 + 0x14)[0]
     c4_data = tex0 + struct.unpack_from('<I', d, tex0 + 0x24)[0]
@@ -43,6 +44,7 @@ def decode(d, tex0):
         off <<= 3
         w, h, fmt, c0 = 8 << ((params >> 4) & 7), 8 << ((params >> 7) & 7), (params >> 10) & 7, (params >> 13) & 1
         pn = name + '_pl' if name + '_pl' in pal_off else (pnames[i] if i < len(pnames) else (pnames[0] if pnames else None))
+        pn = pairs[name] if pairs and pairs.get(name) in pal_off else pn
         po = pal_off.get(pn)
         pal = lambda k: struct.unpack_from('<H', d, po + 2 * k)[0] if po is not None and po + 2 * k + 2 <= len(d) else 0
         img = Image.new('RGBA', (w, h))
@@ -103,6 +105,8 @@ def tex0_of(d):
 
 def load(path):
     d = open(path, 'rb').read()
+    if d[:4] == b'LZ77':  # (some enemy models: the 'LZ77' tag, then LZ10 data)
+        d = d[4:]
     if d[0] in (0x10, 0x11) and d[:4] not in (b'BMD0', b'BTX0'):
         d = ndspy.lz10.decompress(d)
     return d

@@ -136,8 +136,19 @@ Comprobado en el juego:
   HILITE_FN = logo del panel, no el marco. NSMB_LogoU_00^c no tiene descriptor (logo3 no valía): el botón NSMBU usa el
   compartido. Tras F1 se vuelve a NSMBU. En estilos.log: "change without clearing: DONE" / "NOT done".
   Versión anterior: subir/estilos4a/estilos.dll.
-- 25-12 21:56 agentes en marcha: estilos4 (sin borrar el nivel, resaltado del menú), mecanicas3, objetos3 (hielo y
-  mini), enemigos4 (comportamiento), ds3. Entregan entradas sueltas sobre el pack v10; yo combino la v11.
+- **25-12 22:25, subido con el juego cerrado, sin probar: modelos v11** (v10 + andar del Broozer + Flor de hielo en
+  WU_Object_kinopio + Minichampiñón en WU_Object_stone; pack md5 eac3287593b7, subir/v11/, tools/combina_v11.py; lo
+  siguiente parte de la v11) y objetos3: Flor de hielo y Minichampiñón en los huecos 11 y 12 de la rueda de Items (sin
+  segunda página ni teclas), ya marcados. OJO: Items = categoría 2, Superchampiñón 19, Flor de fuego 20 (lo de la
+  categoría 4 y 34/20 de la tarea 4 estaba mal). Mario de hielo: ropa azul, bolas aún de fuego. Falta congelar: usar
+  guest_call_orig (exportado por el exe, lo usa enemigos.c) para llamar a main+0xd641e0 (crear actor).
+- **NSMB DS etapa 3 subida 25-12 22:25, sin probar** (notas/ds.md): 38 modelos DS, 7 fondos WD_DV_*. Falta: Mario DS
+  (volver a pesar la malla), música (sintetizador SSEQ), fondos de subterráneo, cielo y barco.
+- estilos.c (22:20): los DV cambian con el estilo sin reiniciar (caché de estilos4); Env\Cmn_DV.szs solo se lee al
+  arrancar y al arrancar ya no se restaura (queda el del último estilo usado: sin niebla tras Wii o DS). Los modelos DS
+  solo se buscan si se han puesto (ds_in). VISTO al leer el código: antes el arranque dejaba siempre la niebla de NSMBU.
+- Siguiente: congelar y bola de hielo, Bramball, Mario DS, música DS, leer registros de la próxima partida
+  (estilos, mecanicas_diag, enemigos, rueda_pagina, hielo, mini).
 
 ## Equipo de agentes (pedido de Diego 24-12 16:03)
 

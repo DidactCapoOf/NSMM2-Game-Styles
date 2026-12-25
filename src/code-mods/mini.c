@@ -18,7 +18,7 @@
 //   mini_box=0.5         the hitboxes (both boxes the game registers) x this, bottoms kept (1 = off: no hook)
 //   mini_scale_off=0     a float of the player's model holder (+0x2f90 / +0x2f98) to write mini_scale into each frame;
 //                        0 = off: the offset is not known yet, mini_debug logs the candidates (floats equal to 1.0)
-//   mini_scale=0.5
+//   mini_scale=0.5       the size Mario is drawn with (stage 3: main+0x155df00, the scale of the player's matrix)
 //
 // What Mini Mario is here: small Mario (form 0) for the game's logic, so one hit kills him and he bumps bricks without
 // breaking them, as in the Wii; this mod adds the higher jump, the floaty fall, the smaller hitboxes, running on
@@ -29,6 +29,7 @@
 // +0x23c vx, +0x240 vy, +0x274 the horizontal speed the game derives vx from, +0x3f8 state, +0x4a8 form,
 // +0x2308 bit 0 on the ground, +0x2f90 / +0x2f98 the model holders (+0x478 the drawn form slot).
 #include <math.h>
+#include "objetos3.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,10 +38,6 @@
 #include <windows.h>
 
 #define EXPORT __declspec(dllexport)
-#define LD8(a) (*(volatile uint8_t *)(uintptr_t)(a))
-#define LD32(a) (*(volatile uint32_t *)(uintptr_t)(a))
-#define LD64(a) (*(volatile uint64_t *)(uintptr_t)(a))
-#define ST32(a, v) (*(volatile uint32_t *)(uintptr_t)(a) = (uint32_t)(v))
 
 #define P_POSX 0x230
 #define P_POSY 0x234
@@ -54,7 +51,7 @@
 #define P_HOLDER2 0x2f98
 #define P_CC_A (0x560 + 0x10)   // the two hitbox objects main+0x1579010 hands to main+0xe288d0 (penguin.c)
 #define P_CC_B (0x560 + 0x1d8)
-#define STYLE_PTR 0x7002c57d58ull  // *(*(*(this) + 0x30) + 0x1c): the course style (3 NSMBU)
+#define STYLE_PTR_ 0x7002c57d58ull  // *(*(*(this) + 0x30) + 0x1c): the course style (3 NSMBU)
 #define PLAYERS 0x7002c19290ull    // ptr: the players at +0x28 + 8 * i (recomp lanky.c)
 
 #define CHANGE_STATE 0x70008b9320ull  // (machine, state): the player's machine is player+0x3f0
@@ -69,7 +66,8 @@ static float m_jump = 1.25f, m_grav = 0.55f, m_fall_max = 2.0f, m_water_speed = 
 static long long m_ini_mtime = -2;
 static unsigned m_ticks;
 static FILE *m_log;
-#define MLOG(...) do { if (m_log) { fprintf(m_log, __VA_ARGS__); fflush(m_log); } } while (0)
+static int m_lines;
+#define MLOG(...) do { if (m_log && m_lines < 1500) { m_lines++; fprintf(m_log, __VA_ARGS__); fflush(m_log); } } while (0)
 
 typedef struct {
     uint64_t player;
@@ -81,60 +79,15 @@ static Mini g_m[4];
 
 static float getf(uint64_t a) { uint32_t w = LD32(a); float f; memcpy(&f, &w, 4); return f; }
 static void setf(uint64_t a, float f) { uint32_t w; memcpy(&w, &f, 4); ST32(a, w); }
-// (2026-12-25) VirtualQuery costs 15-20 ms per call in the recomp: called from hooks it froze the game (Koopas,
-// placing parts). Committed regions are remembered for 2 s; a hit costs a few comparisons.
-static int vq_cached(uint64_t a, size_t n) {
-    static uint64_t cb[32], ce[32]; static ULONGLONG ct[32]; static unsigned cn;
-    ULONGLONG now = GetTickCount64();
-    for (unsigned i = 0; i < 32; i++)
-        if (a >= cb[i] && a + n <= ce[i] && now - ct[i] < 2000) return 1;
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT ||
-        (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
-        return 0;
-    uint64_t b = (uint64_t)(uintptr_t)mi.BaseAddress, e = b + mi.RegionSize;
-    unsigned k = cn++ % 32; cb[k] = b, ce[k] = e, ct[k] = now;
-    return e >= a + n;
-}
-static int readable(uint64_t a, size_t n) {
-    if (a < 0x7000000000ull || a >= 0x7f00000000ull) return 0;
-    return vq_cached(a, n);
-}
-
-// ---- (stage 2, 2026-12-25) the mark: a Super Mushroom placed in the NSMB Wii style and shaken in the editor gets bit
-// 0x4 in its course object's flags (rueda_pagina.dll, notas/rueda.md / mini.md). In the level the item has to find its
-// course object: a pointer field of the item whose target has the course type (s16) at +0x28 (editor/course object
-// layout, flags at +0x1c) or at +0x18 (the course file's raw layout, flags at +0x0c). The field is not known
-// statically: it is searched once at the first pickups (readable() is cached, pickups are rare) and kept.
-#define MARK_BIT 0x4u
-#define TYPE_MUSHROOM 20
-static int mark_off = -1, mark_layout;  // (item field holding the pointer; 0x28/0x1c or 0x18/0x0c)
-static int course_flags(uint64_t item, int type, uint32_t *flags) {
-    if (mark_off >= 0) {
-        uint64_t p = LD64(item + mark_off);
-        int to = mark_layout ? 0x18 : 0x28, fo = mark_layout ? 0x0c : 0x1c;
-        if (!readable(p, 0x30) || *(volatile int16_t *)(uintptr_t)(p + to) != type) return 0;
-        *flags = LD32(p + fo);
-        return 1;
-    }
-    static int tries;
-    if (tries++ > 20) return 0;  // (never found: not searched again)
-    for (uint32_t o = 0x8; o < 0xd40; o += 8) {
-        uint64_t p = LD64(item + o);
-        if (p < 0x7000000000ull || p >= 0x7f00000000ull || (p & 3) || !readable(p, 0x30)) continue;
-        for (int lay = 0; lay < 2; lay++) {
-            int to = lay ? 0x18 : 0x28, fo = lay ? 0x0c : 0x1c;
-            if (*(volatile int16_t *)(uintptr_t)(p + to) != type) continue;
-            uint32_t f = LD32(p + fo);
-            MLOG("[mini] course object candidate: item+%#x -> %#llx (%s layout), type %d, flags %08x\n", o,
-                 (unsigned long long)p, lay ? "raw" : "editor", type, f);
-            mark_off = (int)o, mark_layout = lay, *flags = f;
-            return 1;
-        }
-    }
-    MLOG("[mini] no course object found from the item (type %d)\n", type);
-    return 0;
-}
+// ---- (stage 3) the mark: bit 0x4 of the course object's flags, which every actor keeps at +0x58 (objetos3.h)
+#define VT_KINOKO G(0x292a5c0)
+#define VT_EDIT_KINOKO G(0x2885bc8)
+#define ITEM_UPDATE G(0x134ffd0)   // the items' update: the player that touched it is in +0xd28 (-1 none)
+#define PLAYER_DRAW G(0x155df00)   // (model, pos *, scale *, rot *), from the player's matrix calc main+0x158c220
+#define PLAYER_DRAW_LR G(0x158c318)
+#define KIND_FORMS G(0x2bee42c)    // (12 bytes per item kind, +4 the form it gives)
+static int item_marked(uint64_t item) { return LD64(item) == VT_KINOKO && (LD32(item + 0x58) & O3_MARK) && o3_wii(); }
+static uint64_t swapped;           // the item whose kind was changed for this frame's request
 
 static const char *ini_path(void) { return getenv("RECOMP_MOD_INI") ? getenv("RECOMP_MOD_INI") : "smm2mods.ini"; }
 static long long ini_mtime(void) { struct stat s; return stat(ini_path(), &s) ? -1 : (long long)s.st_mtime; }
@@ -148,32 +101,17 @@ static void load_ini(void) {
 #define KF(k, v) else if (!strncmp(l, k "=", sizeof k)) v = (float)atof(l + sizeof k)
             if (0) {}
             KI("mini", m_on); KI("mini_debug", m_debug); KI("mini_key", m_key); KI("mini_item_kind", m_item_kind);
-            KI("mini_water", m_water); KI("mini_scale_off", m_scale_off); KI("mini_mark_off", mark_off);
-            KI("mini_mark_layout", mark_layout);
-            KF("mini_jump", m_jump); KF("mini_gravity", m_grav); KF("mini_fall_max", m_fall_max);
+            KI("mini_water", m_water); KI("mini_scale_off", m_scale_off);             KF("mini_jump", m_jump); KF("mini_gravity", m_grav); KF("mini_fall_max", m_fall_max);
             KF("mini_water_speed", m_water_speed); KF("mini_box", m_box); KF("mini_scale", m_scale);
         }
         fclose(f);
     }
-    if (m_debug && !m_log) m_log = fopen("mini.log", "w");
+    if (!m_log) m_log = fopen("mini.log", "w");
     MLOG("[mini] on=%d key=%d item_kind=%d jump=%.2f gravity=%.2f fall_max=%.2f water=%d/%.2f box=%.2f scale_off=%#x/%.2f\n",
          m_on, m_key, m_item_kind, m_jump, m_grav, m_fall_max, m_water, m_water_speed, m_box, m_scale_off, m_scale);
 }
 
-static int wii_style(void) {  // (NSMBU inside, with the NSMB Wii variant of estilos.dll)
-    static unsigned tick; static int v;
-    if (tick++ % 60 == 0) {
-        FILE *f = fopen("mods-code\\estilos_estado.txt", "r");
-        unsigned long pid = 0; int var = 0;
-        v = 0;
-        if (f) {
-            if (fscanf(f, "%lu %d", &pid, &var) == 2 && pid == GetCurrentProcessId()) v = var == 1;
-            fclose(f);
-        }
-    }
-    uint64_t sp = LD64(STYLE_PTR), info = sp ? LD64(sp + 0x30) : 0;
-    return v && info && LD32(info + 0x1c) == 3;
-}
+#define wii_style o3_wii
 
 static Mini *slot(uint64_t player, int make) {
     for (int i = 0; i < 4; i++) if (g_m[i].player == player) return &g_m[i];
@@ -205,7 +143,7 @@ static void log_scale_candidates(Mini *m) {
 
 static void set_mini(Mini *m, int on, const char *why) {
     if (m->mini == on) return;
-    m->mini = on, m->grace = on ? 30 : 0, m->jumped = 0, m->holding = 0, m->logged_scale = 0;
+    m->mini = on, m->grace = on ? 180 : 0, m->jumped = 0, m->holding = 0, m->logged_scale = 0;
     MLOG("[mini] player %#llx: Mini Mario %s (%s, form %u)\n", (unsigned long long)m->player, on ? "ON" : "off", why,
          LD32(m->player + P_FORM));
     if (!on && m_scale_off) {  // (the normal size back)
@@ -236,7 +174,8 @@ static void mini_step(uint64_t player) {
     }
     if (!m->mini) { m->last_state = st, m->last_form = form; return; }
     if (!wii) { set_mini(m, 0, "not the NSMB Wii style"); return; }
-    if (m->grace > 0) m->grace--;
+    // (a big Mario keeps his form while he shrinks: up to 3 s)
+    if (m->grace > 0) m->grace = form ? m->grace - 1 : 0;
     else if (form != 0) { set_mini(m, 0, "another form"); return; }
     if (st != m->last_state) MLOG("[mini] state %u -> %u (vy %.2f, ground %d)\n", m->last_state, st, getf(player + P_VY), LD8(player + P_GROUND) & 1);
 
@@ -289,23 +228,64 @@ EXPORT int mod_hook_list(uint64_t *out, int max) {
     if (n < max) out[n++] = FORM_REQUEST;
     if (n < max) out[n++] = CHANGE_STATE;
     // (review 3: every actor's boxes pass there; with the mod off (mini=0, the default) it is not hooked at all)
-    if (m_on && m_box < 0.99f && n < max) out[n++] = CC_REGISTER;
+    // (stage 3: the host asks for this list again every second, so it is hooked only while somebody is mini)
+    int any = 0;
+    for (int i = 0; i < 4; i++) any |= g_m[i].player && g_m[i].mini;
+    if (any && m_box < 0.99f && n < max) out[n++] = CC_REGISTER;
+    if (any && m_scale < 0.99f && n < max) out[n++] = PLAYER_DRAW;
+    if (n < max) out[n++] = ITEM_UPDATE;
+    if (n < max) out[n++] = O3_MODEL;
     return n;
 }
 
 EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
+    if (addr == O3_MODEL) {  // the marked mushroom's look, in the editor and in the level
+        uint32_t fl = 0; int ed = 0;
+        int r = o3_model_call(x, VT_KINOKO, VT_EDIT_KINOKO, "Object_stone", "WU_Object_stone", "kinoko_model", &fl, &ed);
+        static int n;
+        if (r && (r != 1 || (fl & O3_MARK)) && n++ < 200)
+            MLOG("[mini] %s Super Mushroom flags %08x: %s\n", ed ? "editor" : "level", fl,
+                 r == 2 ? "Mini Mushroom look" : r == 1 ? "marked, not the Wii style: normal look" : r == -1 ? "resource WU_Object_stone not loaded" :
+                 r == -2 ? "resource without readable FRES" : "WU_Object_stone is not our model (old pack?)");
+        return 0;
+    }
+    if (addr == ITEM_UPDATE) {
+        // main+0x134ffd0 only asks for the form when it would change something (a Super Mushroom touched by a big
+        // Mario is just eaten): for that frame the marked mushroom is another kind, so the request comes and the
+        // hook below turns it into "small"
+        uint64_t item = x[0];
+        if (swapped == item) ST32(item + 0xd20, 0), swapped = 0;
+        if ((int)LD32(item + 0xd28) < 0 || (int)LD32(item + 0xd20) != 0 || !item_marked(item)) return 0;
+        uint64_t pm = LD64(PLAYERS), pl = o3_ptr(pm) && LD32(item + 0xd28) < 4 ? LD64(pm + 0x28 + 8 * LD32(item + 0xd28)) : 0;
+        uint32_t form = o3_ptr(pl) ? LD32(pl + P_FORM) : 0;
+        MLOG("[mini] marked mushroom touched by player %d (form %u)\n", (int)LD32(item + 0xd28), form);
+        if (!form) return 0;
+        for (int k = 1; k < 0xb; k++) {
+            uint32_t f = LD32(KIND_FORMS + 12 * k + 4);
+            // (forms 3..7 and 11..15 are swapped by style there, maybe to none; 2 and 8..10 pass as they are)
+            if ((f != 2 && (f < 8 || f > 10)) || f == form) continue;
+            ST32(item + 0xd20, k), swapped = item;
+            break;
+        }
+        return 0;
+    }
+    if (addr == PLAYER_DRAW) {  // the size Mario is drawn with (a copy on the stack: nothing to undo)
+        if (x[30] != PLAYER_DRAW_LR) return 0;
+        Mini *m = slot(x[19], 0);
+        if (m && m->mini) for (int i = 0; i < 3; i++) setf(x[2] + 4 * i, getf(x[2] + 4 * i) * m_scale);
+        return 0;
+    }
     if (addr == FORM_REQUEST) {  // the item pickup's form request: which item, and is it the Mini Mushroom?
-        if (x[30] != PICKUP_LR || !readable(x[19], 0xd40) || !readable(x[1], 4)) return 0;
+        if (x[30] != PICKUP_LR) return 0;
         uint64_t item = x[19], player = x[0];
+        int marked = item_marked(item) && (swapped == item || LD32(item + 0xd20) == 0);
+        if (swapped == item) ST32(item + 0xd20, 0), swapped = 0;
         int kind = (int)LD32(item + 0xd20), want = (int)LD32(x[1]);
         static int n;
-        uint32_t cflags = 0;
-        int marked = kind == 0 && wii_style() && course_flags(item, TYPE_MUSHROOM, &cflags) && (cflags & MARK_BIT);
-        if (n++ < 100) MLOG("[mini] pickup%s: item %#llx vtable main+%#llx kind %d (+0xd24 %u +0xd28 %u +0xd2c %u) -> form %d, player form %u\n",
-                            marked ? " (marked: Mini Mushroom)" : "", (unsigned long long)item,
-                            (unsigned long long)(LD64(item) - 0x7000000000ull), kind,
-                            LD32(item + 0xd24), LD32(item + 0xd28), LD32(item + 0xd2c), want, LD32(player + P_FORM));
+        if (n++ < 100) MLOG("[mini] pickup%s: vtable main+%#llx kind %d flags %08x -> form %d, player form %u\n",
+                            marked ? " (marked: Mini Mushroom)" : "", (unsigned long long)(LD64(item) - G(0)), kind,
+                            LD32(item + 0x58), want, LD32(player + P_FORM));
         if (marked || (m_item_kind >= 0 && kind == m_item_kind && wii_style())) {
             Mini *m = slot(player, 1);
             set_mini(m, 1, "Mini Mushroom");

@@ -121,31 +121,31 @@ def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, prev
         log.append('  no unfogged material: theme left as NSMBU has it'); return
     cand.sort(); host, mi = cand[0][-2:]
     MAT_USED[0] = host
-    # the biggest colour texture of the file
+    # the biggest colour texture of the file whose name some material points at (2026-12-25: plain's biggest has none)
+    ta = B.q(marr + 0xA8 * mi + 0x30)
+    m = marr + 0xA8 * mi
+    ptrs = {}
+    for sh2 in shapes.values():
+        ta2 = B.q(marr + 0xA8 * struct.unpack_from('<H', b, sh2 + 0x52)[0] + 0x30)
+        for k in range(4):
+            try:
+                nm2 = B.name(B.q(ta2 + 8 * k))
+            except Exception:
+                break
+            if nm2 not in tidx:
+                break
+            ptrs.setdefault(nm2, B.q(ta2 + 8 * k))
     best = None
     for name, i in tidx.items():
         inf = bntx_any.info(t, i)
-        if (inf['fmt'] >> 8) not in (0x1a, 0x1b, 0x1c, 0x20, 0x0b, 0x0c):
+        if name not in ptrs or (inf['fmt'] >> 8) not in (0x1a, 0x1b, 0x1c, 0x20, 0x0b, 0x0c):
             continue
         if best is None or inf['w'] * inf['h'] > best[1]['w'] * best[1]['h']:
             best = (name, inf, i)
+    if best is None:
+        log.append('  no colour texture with a name: theme left as NSMBU has it'); MAT_USED[0] = None; return
     tname, inf, ti = best
-    # the material's first texture name -> that texture (its name string is in the file already)
-    m = marr + 0xA8 * mi
-    ta = B.q(m + 0x30)
-    name_ptr = None
-    for nm2, sh2 in shapes.items():  # (a pointer to the chosen texture's name, taken from a material that uses it)
-        mi2 = struct.unpack_from('<H', b, sh2 + 0x52)[0]
-        ta2 = B.q(marr + 0xA8 * mi2 + 0x30)
-        for k in range(4):
-            try:
-                if B.name(B.q(ta2 + 8 * k)) == tname:
-                    name_ptr = B.q(ta2 + 8 * k); break
-            except Exception:
-                break
-        if name_ptr: break
-    if name_ptr is None:
-        log.append(f'  {tname}: no name to point at'); return
+    name_ptr = ptrs[tname]
     struct.pack_into('<Q', b, ta, name_ptr)
     samp = B.q(m + 0x40)
     b[samp:samp + 3] = bytes([0, 2, 2])   # (repeat sideways, clamp up and down)

@@ -862,6 +862,8 @@ static void theme_tick(void) {
 // pause) are not the player's)
 static ULONGLONG last_commit, quiet_until, last_style_set;
 #define menu_armed (GetTickCount64() >= quiet_until)
+static int at_boot;     // swap_to is called because the game starts
+static int ds_in;       // the DS models may be in the game's memory
 static int swapped = -1;  // what the files hold now (-1 unknown)
 // the variant the mod's files hold now (so a start of the game in NSMBU writes nothing when they are NSMBU's)
 static int mark_read(const char *dir) {
@@ -973,7 +975,7 @@ static void recheck_memory(void) {
         any ? " any more" : "");
     ps_tex.searched = 0, ps_mod.searched = 0, ps_mod_ds.searched = 0;
     ULONGLONG t0 = GetTickCount64();
-    ps_to(&ps_mod_ds, 0, VAR_DIR[2]);
+    if (ds_in) ps_to(&ps_mod_ds, 0, VAR_DIR[2]), ds_in = 0;
     ps_to(&ps_mod, applied == 1, VAR_DIR[1]);
     LOG("[estilos] recheck: models again in %llu ms (game's thread)\n", (unsigned long long)(GetTickCount64() - t0));
     bg_start(applied == 1, VAR_DIR[1]);
@@ -1015,11 +1017,14 @@ static void swap_to(int v) {
     for (int t = 0; t < 10; t++)
         for (int d = 0; d < 4; d++) {
             static const char *const DSFX[4] = {"", "_D", "_V", "_D_V"};
-            char ww[96];
+            char ww[128], wd[128];  // (2026-12-25: and the DS's, mods\\nsmb_ds\\romfs\\Model\\WD_DV_...)
             snprintf(ww, sizeof ww, "mods\\%s\\romfs\\Model\\WW_DV_%s%s.Nin_NX_NVN.zs", dir, THEME[t], DSFX[d]);
-            if (fsize(ww) < 0) continue;
+            snprintf(wd, sizeof wd, "mods\\%s\\romfs\\Model\\WD_DV_%s%s.Nin_NX_NVN.zs", VAR_DIR[2], THEME[t], DSFX[d]);
+            int hw = fsize(ww) >= 0, hd = fsize(wd) >= 0;
+            if (!hw && !hd) continue;
             snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Model\\WU_DV_%s%s.Nin_NX_NVN.zs", dir, THEME[t], DSFX[d]);
-            if (wv) snprintf(src, sizeof src, "%s", ww);
+            if (v == 1 && hw) snprintf(src, sizeof src, "%s", ww);
+            else if (v == 2 && hd) snprintf(src, sizeof src, "%s", wd);
             else snprintf(src, sizeof src, ORIG "Model\\WU_DV_%s%s.Nin_NX_NVN.zs", THEME[t], DSFX[d]);
             if (fsize(dst) < 0) {
                 snprintf(src, sizeof src, ORIG "Model\\WU_DV_%s%s.Nin_NX_NVN.zs", THEME[t], DSFX[d]);
@@ -1032,9 +1037,11 @@ static void swap_to(int v) {
     {
         char ww[512];
         snprintf(ww, sizeof ww, "mods\\%s\\romfs\\Env\\WW_Cmn_DV.szs", dir);
-        if (fsize(ww) >= 0) {
+        // (2026-12-25: read by the game only when it starts, and a start puts every file back to NSMBU's: the unfogged
+        // one was never the one read. At a start it is left as the last style used wrote it.)
+        if (fsize(ww) >= 0 && !(at_boot && !v)) {
             snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Env\\Cmn_DV.szs", dir);
-            if (wv) snprintf(src, sizeof src, "%s", ww);
+            if (v) snprintf(src, sizeof src, "%s", ww);
             else snprintf(src, sizeof src, ORIG "Env\\Cmn_DV.szs");
             if (fsize(dst) < 0) {
                 char envdir[512];
@@ -1058,9 +1065,11 @@ static void swap_to(int v) {
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
     snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
     t_files = GetTickCount64();
-    if (v != 2 && !(bg_files_only && !v)) ps_to(&ps_mod_ds, 0, VAR_DIR[2]);  // (DS models back to NSMBU first: see ps_mod_ds)
+    // (only if they were put there: with the Wii's models in place no DS piece is found, a full search each time)
+    if (v != 2 && ds_in && !(bg_files_only && !v)) ps_to(&ps_mod_ds, 0, VAR_DIR[2]);
+    if (v != 2) ds_in = 0;  // (DS models back to NSMBU first: see ps_mod_ds)
     if (!(bg_files_only && !v)) ps_to(&ps_mod, wv, dir);
-    if (v == 2) ps_to(&ps_mod_ds, 1, VAR_DIR[2]);
+    if (v == 2) ps_to(&ps_mod_ds, 1, VAR_DIR[2]), ds_in = 1;
     // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
     // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
     ULONGLONG t_models = GetTickCount64();
@@ -1135,7 +1144,9 @@ static void game_started(void) {
     applied = variant = 0;
     if (swapped != 0) {
         InterlockedExchange(&bg_files_only, 1);
+        at_boot = 1, ds_in = 0;
         swap_to(0);  // (now, before the game reads its files; the memory needs nothing: it is NSMBU's)
+        at_boot = 0;
         if (swapped != 0) InterlockedExchange(&bg_files_only, 0);  // (the mod is off in mods.ini)
     }
     save_state();
@@ -1171,6 +1182,7 @@ __declspec(dllexport) void mod_init(void) {
                         !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && guest_ptr(R64(0x7002c57098ull));
             if (alive) {
                 applied = variant = v;
+                ds_in = v == 2 ? 1 : 0;
                 LOG("[estilos] reloaded while the game runs: variant %d kept\n", v);
             } else
                 LOG("[estilos] the game was restarted: variant %d dropped\n", v);
@@ -1182,7 +1194,9 @@ __declspec(dllexport) void mod_init(void) {
         LOG("[estilos] files are NSMBU's already\n");
         return;
     }
+    at_boot = !applied;
     swap_to(variant);
+    at_boot = 0;
 }
 
 
