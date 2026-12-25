@@ -494,13 +494,24 @@ static void perf_tick(void) {
 // ---- (2026-12-22, finding the items' states) every actor's state machine goes through this changeState: the first
 // time a state table is seen, its state names go to mods-code\estados.log, and each table's first transitions with
 // the machine's address. (The table: machine+0x30, 0x40 bytes a state; a name pointer somewhere in the entry.)
-static int st_readable(uint64_t a, size_t n) {
-    if (a < 0x7000000000ull || a + n > 0x7800000000ull) return 0;
+// (2026-12-25) VirtualQuery costs 15-20 ms per call in the recomp: called from hooks it froze the game (Koopas,
+// placing parts). Committed regions are remembered for 2 s; a hit costs a few comparisons.
+static int vq_cached(uint64_t a, size_t n) {
+    static uint64_t cb[32], ce[32]; static ULONGLONG ct[32]; static unsigned cn;
+    ULONGLONG now = GetTickCount64();
+    for (unsigned i = 0; i < 32; i++)
+        if (a >= cb[i] && a + n <= ce[i] && now - ct[i] < 2000) return 1;
     MEMORY_BASIC_INFORMATION mi;
     if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT ||
         (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
         return 0;
-    return (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
+    uint64_t b = (uint64_t)(uintptr_t)mi.BaseAddress, e = b + mi.RegionSize;
+    unsigned k = cn++ % 32; cb[k] = b, ce[k] = e, ct[k] = now;
+    return e >= a + n;
+}
+static int st_readable(uint64_t a, size_t n) {
+    if (a < 0x7000000000ull || a + n > 0x7800000000ull) return 0;
+    return vq_cached(a, n);
 }
 static const char *st_name(uint64_t e, int *off) {
     for (int k = 0; k < 8; k++) {

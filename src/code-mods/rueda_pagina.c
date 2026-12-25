@@ -1,28 +1,31 @@
-// rueda_pagina.c (2026-12-24): "fake second page" for the editor's parts ring (TV mode). PROTOTYPE, NOT TESTED IN
-// THE GAME: built from static analysis only (notas/rueda.md, "página falsa"); the descriptor layout and whether the
-// ring keeps its list where the descriptor lives must be confirmed first with rueda_trazador.dll.
+// rueda_pagina.c (2026-12-25, second version): a second page for the editor's parts ring ("rueda"), NSMB Wii style.
 //
-// How it works: the ring has 12 slots and no room for a real second page (the slot enum ends at cChoice12, the
-// layout animations have 12 frames). So the same 12 slots are refilled:
-//   - Re Pág (PageUp) / Av Pág (PageDown) with the editor window in front switch page 1 / page 2. The ring shows the
-//     new page the next time the game fills it (move to the next category with L/R and back, or close and open the
-//     ring again): this mod does not know yet the function that redraws the ring.
-//   - Page 2 = PAGE2[] below (Ice Flower = Fire Flower with attribute 1, Mini Mushroom = Super Mushroom with
-//     attribute 1: no new part IDs, so course files stay valid), then the rest of page 1 in the remaining slots.
-//   - Only the Items ring, only with the NSMB Wii variant (estilos_variant() == 1), unless rueda.ini says otherwise.
-// Hooks (main+X = guest 0x7000000000 + X):
-//   main+0x1915010  UIEditRingIconSetCtrl binds its icons: x0 = set; centre [set+0x2c0], icons count [set+0x2c8],
-//                   data [set+0x2d0] (12 max).
-//   main+0x19128e0  UIEditRingIconCtrl "set part" (vtable slot +0x330): x0 = icon, x1 = part descriptor (0x20 bytes:
-//                   +0 u32 type (EditDB order), +4 u8 flag, +8 u32 style, +0xc attribute block (12 bytes),
-//                   +0x18 texture holder). The icon does not keep it: what is placed comes from the list owner. With
-//                   mode=inplace (default) the descriptor is rewritten where it lives, so if it is the list's own
-//                   record the part placed changes too; the originals are kept and written back on page 1.
-//   main+0x1914180, 0x1914470, 0x1914480, 0x1915a00, 0x1915cb0, 0x1916050, 0x1916500, 0x1916720: the ring's state
-//                   machines, used only to read the keys while the ring is open (no game change there).
-// rueda.ini (mods-code\rueda.ini, optional): enabled=1, only_wii=1, mode=inplace|copy|off, attr_off=12 (byte offset of
-// the attribute word in the descriptor; to confirm with the tracer), debug=1.
-// Log: mods-code\rueda_pagina.log. No threads.
+// What the tracer log of 2026-12-25 showed (notas/rueda.md, "registro del 25-12"):
+//   - The ring is filled by main+0x18e5f20 (editor, icon, category, slot), from the slot loop at main+0x18e5180. It
+//     builds a 0x20-byte descriptor ON THE STACK for every slot and calls the icon's vtable +0x178 (main+0x19135a0).
+//     main+0x19128e0 ("set part", which the first version hooked) is never called.
+//   - The part of each slot comes from a static table in main's read-only data, looked up by
+//     main+0x1922b20 (category w0 0..11, slot w1 -> pointer to a u32 part index). main+0x19228e0 is the same for the
+//     3D World style (style 4) and main+0x19227b0 for another editor mode ([editor+0x16ec] == 1). The three have 16,
+//     16 and 10 callers: the ring, the choice of a slot, the palette... all ask the same function, so changing its
+//     answer changes the icon AND what gets placed, together.
+//   - Descriptor: +0x00 part index, +0x04 flag (mode == 1), +0x08 style ([editor+0x16c4]), +0x0c [editor+0x16cc],
+//     +0x10 [editor+0x16d0], +0x18 texture holder. There is no per-slot attribute: the "shake" variant of a part is
+//     not part of the list, so page 2 can only hold existing part indices (see notas/rueda.md).
+//
+// So this mod hooks main+0x1922b20 and, with page 2 on, the Items category and the NSMB Wii variant, answers with a
+// pointer into its own copy of the table, in which some slots are swapped for other parts (rueda.ini page2=...).
+// Cost per call: a few compares. No VirtualQuery, no memory scans, no log unless debug=1 (and then at most 300 lines,
+// buffered). Keys: Av Pag (Page Down) = page 2, Re Pag (Page Up) = page 1, only while the game's window is in front.
+// The ring shows the change at its next fill: open the ring again, or L/R to another category and back.
+//
+// mods-code\rueda.ini (optional):
+//   enabled=1        0 turns the mod off
+//   only_wii=1       0 = page 2 in every style that uses the normal table (not 3D World)
+//   category=4       the Items category (its parts: 31 32 33 34 35 36 37 101)
+//   page2=34,33      part indices for slots 0, 1, ... of page 2 (the other slots keep page 1's part); default: two
+//                    stand-ins for the Ice Flower and the Mini Mushroom (Fire Flower and Super Mushroom for now)
+//   debug=0          1 = mods-code\rueda_pagina.log: page changes and the first lookups (category, slot, part)
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,109 +34,81 @@
 #include <windows.h>
 
 #define G(off) (0x7000000000ull + (off))
-#define R32(a) (*(volatile uint32_t *)(uintptr_t)(a))
-#define R64(a) (*(volatile uint64_t *)(uintptr_t)(a))
+#define LIST_FN G(0x1922b20)    // part table lookup, normal styles (w0 category, w1 slot) -> u32*
+#define RINGSM_FN G(0x1914470)  // the ring's state machine: called often while it is open (keys are read here)
 
-#define BIND_FN G(0x1915010)
-#define SETPART_FN G(0x19128e0)
-static const uint64_t HOOKS[] = {BIND_FN, SETPART_FN, G(0x1914180), G(0x1914470), G(0x1914480),
-                                 G(0x1915a00), G(0x1915cb0), G(0x1916050), G(0x1916500), G(0x1916720)};
-#define NH (sizeof HOOKS / sizeof HOOKS[0])
-
-// ---- page 2 (EditDB part type, attribute). Add entries here (max 12); the slots after them keep page 1's parts.
-typedef struct { uint32_t type, attr; const char *name; } P2;
-static const P2 PAGE2[] = {
-    {34, 1, "Flor de hielo (FireFlower attr 1)"},
-    {33, 1, "Minichampinon (SuperKinoko attr 1)"},
+// the normal styles' tables (main+0x23d822c..; from main+0x1922b20's switch): address and number of slots
+static const struct { uint32_t off; int n; } TBL[12] = {
+    {0x23d822c, 8}, {0x23d824c, 8}, {0x23d826c, 10}, {0x23d8294, 7}, {0x23d82b0, 8}, {0x23d82d0, 8},
+    {0x23d82f0, 7}, {0x23d830c, 7}, {0x23d8328, 6}, {0x23d8340, 9}, {0x23d8364, 7}, {0x23d8380, 7},
 };
-#define NP2 (int)(sizeof PAGE2 / sizeof PAGE2[0])
-static int is_items_part(uint32_t t) {  // (the Items ring's parts, EditDB order)
-    return t == 24 || t == 33 || t == 34 || t == 35 || t == 36 || t == 39 || t == 48 || t == 69 || t == 88 ||
-           t == 113;
-}
+static const uint32_t ITEMS_EXPECTED[8] = {31, 32, 33, 34, 35, 36, 37, 101};  // (category 4 as read on 2026-12-25)
 
+static uint32_t page2tbl[16];
+static int page2n;
+static int cfg_enabled = 1, cfg_only_wii = 1, cfg_cat = 4, cfg_debug = 0;
+static uint32_t cfg_page2[16] = {34, 33};
+static int cfg_np2 = 2;
+static volatile int page = 1;
+static int ready;
 static FILE *lg;
-static int cfg_enabled = 1, cfg_only_wii = 1, cfg_mode = 1 /*0 off, 1 inplace, 2 copy*/, cfg_attr_off = 0x0c,
-           cfg_debug = 1;
-static int page = 1;
-static uint64_t sets[8];
-static int nsets;
-typedef struct { uint64_t addr; uint8_t orig[0x20]; } Saved;
-static Saved saved[64];
-static int nsaved;
-static __attribute__((aligned(16))) uint8_t copybuf[12][0x20];  // (mode=copy: our descriptors; the game reads them here)
+static int nlog;
 
 static void LOG(const char *f, ...) {
-    if (!lg) return;
+    if (!lg || nlog >= 300) return;
+    nlog++;
     va_list a;
     va_start(a, f);
     vfprintf(lg, f, a);
     va_end(a);
-    fflush(lg);
 }
-static int readable(uint64_t p, size_t n, int write) {
-    if (p < 0x7000000000ull || p >= 0x7fffffffffffull) return 0;
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void *)(uintptr_t)p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return 0;
-    if (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
-    if (write && !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)))
-        return 0;
-    return p + n <= (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize;
-}
-static int wii_variant(void) {  // (estilos.dll's estilos_variant(); else its state file "pid variant")
-    HMODULE m = GetModuleHandleA("estilos.dll");
-    if (m) {
-        typedef int (*VF)(void);
-        VF f = (VF)(void *)GetProcAddress(m, "estilos_variant");
-        if (f) return f();
+typedef int (*VF)(void);
+static VF variant_fn;
+static int wii_variant(void) {  // (estilos.dll's estilos_variant(): 0 none, 1 NSMB Wii, 2 NSMB DS)
+    if (!variant_fn) {
+        HMODULE m = GetModuleHandleA("estilos.dll");
+        if (m) variant_fn = (VF)(void *)GetProcAddress(m, "estilos_variant");
+        if (!variant_fn) return 0;
     }
-    FILE *fp = fopen("mods-code\\estilos_estado.txt", "r");
-    unsigned long pid = 0;
-    int v = 0;
-    if (fp) {
-        if (fscanf(fp, "%lu %d", &pid, &v) != 2 || pid != GetCurrentProcessId()) v = 0;
-        fclose(fp);
-    }
-    return v;
+    return variant_fn() == 1;
 }
 static void load_ini(void) {
     FILE *f = fopen("mods-code\\rueda.ini", "r");
     if (!f) return;
-    char line[160];
+    char line[256];
     while (fgets(line, sizeof line, f)) {
         if (!strncmp(line, "enabled=", 8)) cfg_enabled = atoi(line + 8);
         else if (!strncmp(line, "only_wii=", 9)) cfg_only_wii = atoi(line + 9);
-        else if (!strncmp(line, "attr_off=", 9)) cfg_attr_off = (int)strtol(line + 9, NULL, 0);
+        else if (!strncmp(line, "category=", 9)) cfg_cat = atoi(line + 9);
         else if (!strncmp(line, "debug=", 6)) cfg_debug = atoi(line + 6);
-        else if (!strncmp(line, "mode=", 5))
-            cfg_mode = !strncmp(line + 5, "copy", 4) ? 2 : !strncmp(line + 5, "off", 3) ? 0 : 1;
+        else if (!strncmp(line, "page2=", 6)) {
+            cfg_np2 = 0;
+            for (char *p = line + 6; *p && cfg_np2 < 16;) {
+                char *e;
+                long v = strtol(p, &e, 0);
+                if (e == p) break;
+                if (v >= 0 && v < 0x100) cfg_page2[cfg_np2++] = (uint32_t)v;
+                p = e;
+                while (*p == ',' || *p == ' ') p++;
+            }
+        }
     }
     fclose(f);
-    if (cfg_attr_off < 0x0c || cfg_attr_off > 0x14 || (cfg_attr_off & 3)) cfg_attr_off = 0x0c;
 }
-static int icon_slot(uint64_t ic, int *set, int *slot) {
-    for (int s = 0; s < nsets; s++) {
-        uint64_t st = sets[s];
-        if (!readable(st, 0x2d8, 0)) continue;
-        int n = (int)R32(st + 0x2c8);
-        uint64_t d = R64(st + 0x2d0);
-        if (n < 0 || n > 13 || !readable(d, 8ull * n, 0)) continue;
-        for (int i = 0; i < n; i++)
-            if (R64(d + 8ull * i) == ic) { *set = s; *slot = i; return 1; }
-    }
-    return 0;
-}
-static Saved *find_saved(uint64_t a) {
-    for (int i = 0; i < nsaved; i++)
-        if (saved[i].addr == a) return &saved[i];
-    return NULL;
-}
-static void restore_all(const char *why) {  // (page 1: every rewritten descriptor gets its own bytes back)
-    int n = 0;
-    for (int i = 0; i < nsaved; i++)
-        if (readable(saved[i].addr, 0x20, 1)) memcpy((void *)(uintptr_t)saved[i].addr, saved[i].orig, 0x20), n++;
-    if (nsaved) LOG("[rueda] page 1 (%s): %d of %d descriptors written back\n", why, n, nsaved);
-    nsaved = 0;
+static void build_page2(void) {  // (page 1's table for the category, with the first slots swapped)
+    ready = 0;
+    if (cfg_cat < 0 || cfg_cat > 11) return;
+    const volatile uint32_t *orig = (const volatile uint32_t *)(uintptr_t)G(TBL[cfg_cat].off);
+    page2n = TBL[cfg_cat].n;
+    for (int i = 0; i < page2n; i++) page2tbl[i] = orig[i];
+    if (cfg_cat == 4)  // (the table must be the one read on 2026-12-25: another game version keeps the mod off)
+        for (int i = 0; i < 8; i++)
+            if (page2tbl[i] != ITEMS_EXPECTED[i]) {
+                LOG("[rueda] Items table not as expected (slot %d: %u): mod off\n", i, page2tbl[i]);
+                return;
+            }
+    for (int i = 0; i < cfg_np2 && i < page2n; i++) page2tbl[i] = cfg_page2[i];
+    ready = 1;
 }
 static void poll_keys(void) {  // (only while the game's window is in front: the keys are the PC's own)
     static int prev_up, prev_dn;
@@ -144,65 +119,52 @@ static void poll_keys(void) {  // (only while the game's window is in front: the
     int up = mine && (GetAsyncKeyState(VK_PRIOR) & 0x8000), dn = mine && (GetAsyncKeyState(VK_NEXT) & 0x8000);
     if (dn && !prev_dn && page != 2) {
         page = 2;
-        LOG("[rueda] page 2 (Av Pag): shown at the ring's next fill (L/R to another category and back)\n");
+        LOG("[rueda] page 2 (Av Pag)\n");
+        if (lg) fflush(lg);
     }
     if (up && !prev_up && page != 1) {
         page = 1;
-        restore_all("Re Pag");
+        LOG("[rueda] page 1 (Re Pag)\n");
+        if (lg) fflush(lg);
     }
     prev_up = up, prev_dn = dn;
 }
 
 __declspec(dllexport) int mod_hook_list(uint64_t *out, int max) {
     int n = 0;
-    for (unsigned i = 0; i < NH && n < max; i++) out[n++] = HOOKS[i];
+    if (n < max) out[n++] = LIST_FN;
+    if (n < max) out[n++] = RINGSM_FN;
     return n;
 }
 __declspec(dllexport) void mod_init(void) {
-    lg = fopen("mods-code\\rueda_pagina.log", "a");
-    nsets = nsaved = 0;
     page = 1;
+    nlog = 0;
     load_ini();
-    LOG("[rueda] pagina loaded: enabled %d only_wii %d mode %d attr_off %#x, %d parts on page 2\n", cfg_enabled,
-        cfg_only_wii, cfg_mode, cfg_attr_off, NP2);
+    if (cfg_debug) {
+        lg = fopen("mods-code\\rueda_pagina.log", "w");
+        if (lg) setvbuf(lg, NULL, _IOFBF, 1 << 16);
+    }
+    build_page2();
+    LOG("[rueda] pagina v2 loaded: enabled %d only_wii %d category %d, %d part(s) on page 2, table %s\n", cfg_enabled,
+        cfg_only_wii, cfg_cat, cfg_np2, ready ? "ok" : "NOT ok (off)");
+    if (lg) fflush(lg);
 }
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
-    if (!cfg_enabled || !cfg_mode) return 0;
-    if (addr == BIND_FN) {
-        int known = 0;
-        for (int s = 0; s < nsets; s++) known |= sets[s] == x[0];
-        if (!known && nsets < 8 && readable(x[0], 0x2d8, 0)) sets[nsets++] = x[0];
+    if (!cfg_enabled || !ready) return 0;
+    if (addr == RINGSM_FN) {
+        poll_keys();
         return 0;
     }
-    poll_keys();
-    if (addr != SETPART_FN) return 0;
-    if (page != 2 || (cfg_only_wii && wii_variant() != 1)) return 0;
-    uint64_t d = x[1];
-    int s = -1, i = -1;
-    if (!icon_slot(x[0], &s, &i) || i < 0 || i >= NP2 || !readable(d, 0x20, cfg_mode == 1)) return 0;
-    Saved *sv = find_saved(d);
-    uint32_t orig_type = sv ? *(uint32_t *)sv->orig : R32(d);
-    if (!is_items_part(orig_type)) return 0;  // (another category's ring: left alone)
-    uint8_t nd[0x20];
-    memcpy(nd, sv ? sv->orig : (const uint8_t *)(uintptr_t)d, 0x20);  // (style, flag and texture holder kept)
-    *(uint32_t *)(nd + 0) = PAGE2[i].type;
-    nd[4] = 0;
-    *(uint32_t *)(nd + cfg_attr_off) = PAGE2[i].attr;
-    if (cfg_mode == 1) {
-        if (!sv && nsaved < 64) {
-            saved[nsaved].addr = d;
-            memcpy(saved[nsaved].orig, (const void *)(uintptr_t)d, 0x20);
-            nsaved++;
-        }
-        memcpy((void *)(uintptr_t)d, nd, 0x20);
-    } else {
-        memcpy(copybuf[i], nd, 0x20);
-        x[1] = (uint64_t)(uintptr_t)copybuf[i];
-    }
-    static unsigned n;
-    if (cfg_debug && n++ < 60)
-        LOG("[rueda] set %d slot %d: type %u -> %s (desc %#llx, %s)\n", s, i, orig_type, PAGE2[i].name,
-            (unsigned long long)d, cfg_mode == 1 ? "in place" : "copy");
-    return 0;
+    if (addr != LIST_FN) return 0;
+    int cat = (int)(uint32_t)x[0], slot = (int)(uint32_t)x[1];
+    if (cfg_debug && nlog < 200) LOG("[rueda] lookup cat %d slot %d (lr main+%#llx)\n", cat, slot,
+                                     (unsigned long long)(x[30] - G(0)));
+    poll_keys();  // (the ring's fill also comes here: a press just before opening it still counts)
+    if (page != 2 || cat != cfg_cat) return 0;
+    if (cfg_only_wii && !wii_variant()) return 0;
+    // (the game clamps the slot to the table's last entry; the same here)
+    int s = slot < 0 ? 0 : slot >= page2n ? page2n - 1 : slot;
+    x[0] = (uint64_t)(uintptr_t)&page2tbl[s];
+    return 1;  // (the function is skipped: its caller reads the part index from our table)
 }

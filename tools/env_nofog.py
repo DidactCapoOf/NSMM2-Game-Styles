@@ -18,13 +18,14 @@ import aamp
 ORIG = '/mnt/user-data/uploads/Juegos/Mario Maker Mod/SMM2Recomp-windows-x86_64/extracted/romfs/Env/Cmn_DV.szs'
 NOFOG = {'baseset/dv_desert.baglenv': ('FogY', 'FogZ'),
          'baseset/dv_water.baglenv': ('FogY', 'FogZ'),
-         'baseset/dv_woods.baglenv': ('FogY', 'FogZ')}
+         'baseset/dv_woods.baglenv': ('FogY', 'FogZ'),
+         'baseset/dv_snow.baglenv': ('FogY', 'FogZ')}   # (2026-12-25: the Wii snow picture now on a fogged, lit host)
 # (2026-12-24 afternoon) The forest's backdrop material (mt_background, like every material of WU_DV_woods) is lit
 # (enable_diffuse 1) and its normal faces the camera, (0,0,1), away from both directional lights of dv_woods (they
 # point towards +z): only the hemisphere light reached it, dark blue (0,.16,.38) x 0.5, so the Wii forest came out
 # dark teal in the game. Here: both directional lights at intensity 0 and the hemisphere white on both sides at 1.0,
 # so the picture is lit evenly, whatever its normal, and shows its own colours.
-FLAT_LIGHT = {'baseset/dv_woods.baglenv'}
+FLAT_LIGHT = {'baseset/dv_woods.baglenv', 'baseset/dv_snow.baglenv'}
 
 
 def build(orig_szs):
@@ -69,9 +70,17 @@ def build(orig_szs):
         for e in P:
             if e[0] == 'O': cur = e[2]
             elif e[0] == 'P' and cur: objs.setdefault(cur, {})[e[2]] = e
+        users = {}
+        for e in P:
+            if e[0] == 'P': users.setdefault(e[5], []).append(e)
         def point(e, want):  # (the parameter is pointed at data further on that already holds these bytes)
             pa = e[6]
-            z = next(a for a in range(pa + 8, len(f) - len(want) + 1, 4) if f[a:a + len(want)] == want)
+            z = next((a for a in range(pa + 8, len(f) - len(want) + 1, 4) if f[a:a + len(want)] == want), None)
+            if z is None:  # (2026-12-25, dv_snow: no such bytes further on; its own data, if no other parameter uses
+                # it, is written in place)
+                assert len(users[e[5]]) == 1, (fn, e[2])
+                outer[gpos + fpos + e[5]:gpos + fpos + e[5] + len(want)] = want
+                return
             w = struct.unpack_from('<I', f, pa + 4)[0]
             struct.pack_into('<I', outer, gpos + fpos + pa + 4, (w & 0xff000000) | ((z - pa) // 4))
         for o, p in objs.items():

@@ -40,13 +40,24 @@ static void LOG(const char *f, ...) {
     if (!lg || nlog > 4000) return;
     va_list a; va_start(a, f); vfprintf(lg, f, a); va_end(a); fflush(lg); nlog++;
 }
-static int readable(uint64_t a, size_t n) {
-    if (a < MAIN || a > 0x7fffffffffffull) return 0;
+// (2026-12-25) VirtualQuery costs 15-20 ms per call in the recomp: called from hooks it froze the game (Koopas,
+// placing parts). Committed regions are remembered for 2 s; a hit costs a few comparisons.
+static int vq_cached(uint64_t a, size_t n) {
+    static uint64_t cb[32], ce[32]; static ULONGLONG ct[32]; static unsigned cn;
+    ULONGLONG now = GetTickCount64();
+    for (unsigned i = 0; i < 32; i++)
+        if (a >= cb[i] && a + n <= ce[i] && now - ct[i] < 2000) return 1;
     MEMORY_BASIC_INFORMATION mi;
     if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT ||
         (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
         return 0;
-    return (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize >= a + n;
+    uint64_t b = (uint64_t)(uintptr_t)mi.BaseAddress, e = b + mi.RegionSize;
+    unsigned k = cn++ % 32; cb[k] = b, ce[k] = e, ct[k] = now;
+    return e >= a + n;
+}
+static int readable(uint64_t a, size_t n) {
+    if (a < MAIN || a > 0x7fffffffffffull) return 0;
+    return vq_cached(a, n);
 }
 static int wii_on(void) {  // (estilos writes "<pid> <variant>" here; 1 = NSMB Wii)
     static unsigned tick; static int v;

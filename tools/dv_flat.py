@@ -80,7 +80,7 @@ MAT_USED = [None]
 # (2026-12-24) Themes whose fog is taken out of the environment instead (env_nofog.py -> Env/Cmn_DV.szs, swapped
 # like the DV files): water's one unfogged material (mt_bg2) mixes three textures through indirect UVs, and woods
 # has none; with the env's fog at alpha 0 any plain material does: the simplest one with no indirect is the host.
-ENV_NOFOG = {'water', 'woods'}
+ENV_NOFOG = {'water', 'woods', 'snow'}  # (snow 2026-12-25: its only unfogged host, cloud1, keeps its UVs as unorm16)
 
 
 def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, preview):
@@ -107,6 +107,11 @@ def mat_mode(B, b, t, tidx, shapes, marr, theme, groups, wtex, layers, log, prev
         nv = fv['sizes'][0] // fv['strides'][0]
         ni = struct.unpack_from('<I', b, B.mesh(sh)['size_info'])[0] // 2
         if nv < 4 or ni < 6:
+            continue
+        # (2026-12-25: the one quad repeats the picture with UVs 0..60; a host whose UVs are stored normalized
+        # (unorm16, format 0x901) clamps them to 0..1, and the picture came out stretched 60 times (snow: streaks in
+        # the render with the game's camera). Only hosts with float UVs.)
+        if (fv['attrs']['_u0'][0] & 0xff) != 0x05:
             continue
         mname = B.name(B.q(marr + 0xA8 * mi + 8))
         simple = o.get('enable_tev0_color', '0') == '0' and o.get('enable_tev1_color', '0') == '0'  # (texture as is)

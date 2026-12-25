@@ -66,7 +66,9 @@ Comprobado en el juego:
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
   desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. dv_flat ya no vacía el
   archivo si mat_mode falla (devuelve el original).
-- Música Wii escrita (banco + streams); no comprobada de oído.
+- Música Wii escrita (banco + streams). Verificada sin el juego (notas/musica.md): pistas, tempo y bucles bien; fallos:
+  ~14 dB más fuerte que NSMBU (22 de noche) y chasquido en bucles impares → musica2 en subir/musica2/ (45 .bwav, .bars,
+  banco_musica.bin). SUBIR CON EL JUEGO CERRADO. Muestras mp3 en outputs/musica_muestras/.
 
 
 ## Equipo de agentes (pedido de Diego 24-12 16:03)
@@ -135,7 +137,10 @@ Comprobado en el juego:
    24-12 18:58; se ve al reiniciar con el Wii activo.
 5d. [~] Lentitud (Diego 19:05): congelaciones de 3-8 s al cambiar de estilo. estilos_rapido.dll (notas/rendimiento.md
    v2) subido 19:38: tiempos por fase en estilos.log. Comprobar con el juego abierto.
-5c. [ ] Rendimiento: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
+5c. [~] Rendimiento (25-12 11:33): VirtualQuery a 15-20 ms → penguin st_readable (still_item en CADA paso a Move de
+   cualquier actor: Koopas), hielo/mini por fotograma, estilos ps_to por copia. Cambiado por caché de regiones;
+   desplegado penguin/hielo/mini/estilos. Comprobar FPS con Koopas.
+   Antes: ~35 fps con Koopas rojos (Diego 15:58). No es el modelo (mismo tamaño que NSMBU): es CPU
    (notas/rendimiento.md). Desplegado 16:06: penguin sin el gancho de colisiones (solo con slide_hitbox=2) y
    contadores de llamadas por gancho en mods-code\perf.log cada 10 s. perf.log (18:48): los ganchos suman <1000
    llamadas/s → los mods NO son la causa. Siguiente: probar el mismo nivel en NSMBU sin el Wii / sin mods.
@@ -145,7 +150,9 @@ Comprobado en el juego:
    Diseño (notas/diseno.md, tools/diseno.py) 24-12 19:00: columnas del atlas corridas una posición (usado = bloque
    duro del Wii, nota = bloque marrón) corregidas; atlas y pack coinciden; Dark con ? amarillo (ladrillo azul se
    queda); noches sin cambio de tono. Desplegado (20 WW_Field + FieldAnime_Dark). Pendiente (código): bloques de
-   nieve propios y ? azul solo en subterráneo (cambiar el pack en memoria por tema).
+   nieve propios y ? azul solo en subterráneo (cambiar el pack en memoria por tema). Hecho (estilos_temas.c, ya es el
+   estilos.c desplegado 25-12 11:33): detecta el tema por el modelo de terreno; bloques_nieve.bin y bloques_chika.bin
+   en fuentes\. La primera búsqueda de cada juego de bloques es completa (unos segundos, una vez).
    Diego 19:06: piezas que no casan (SMM2 repite la misma pieza central; las del Wii no son continuas consigo
    mismas) y poco nítido. Terreno v3 (notas/terreno.md v3): el corte era el césped del suelo al pie de pilares/bloques
    (matas de esquina interior del Wii) → inner_grass en auto_wii.py; máscara de enfoque tras hq3x (Real-ESRGAN
@@ -212,6 +219,10 @@ Comprobado en el juego:
   pingüino). Usan los mismos huesos y convenciones que el Wii (Euler en radianes). Herramienta: `tools/penguin_anim.py`.
 
 ## Errores que no hay que repetir
+
+- **Nada de VirtualQuery dentro de un gancho o por fotograma:** en el recomp cuesta 15-20 ms por llamada (agente de la
+  rueda, 25-12). Causó las congelaciones del trazador, probablemente los tirones con Koopas (still_item en changeState)
+  y hielo.dll/mini.dll por fotograma. Usar vq_cached (regiones recordadas 2 s) o la región ya consultada.
 
 - No dar por hecho algo sin verlo en el juego ni inflar el porcentaje.
 - No cerrar la ventana del juego con computer use (bloqueado). Reiniciar con F1.

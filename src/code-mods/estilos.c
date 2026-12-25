@@ -697,13 +697,20 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
     // exactly one of the two looks is not ours any more, and writing there broke the game's heap (crash 2026-12-20))
     int n = 0, gone = 0, same = 0;
     ULONGLONG t0 = GetTickCount64();
+    // (2026-12-25: VirtualQuery costs 15-20 ms each in the recomp; the committed region it returns is remembered)
+    uint8_t *rb = NULL, *re = NULL;
     for (int i = 0; i < ps->ntp; i++)
         for (int k = 0; k < ps->tp[i].nat; k++) {
             TexPatch *t = &ps->tp[i];
             uint8_t *a = t->at[k];
-            MEMORY_BASIC_INFORMATION mi;  // (a page the game has given back: not read at all)
-            int alive = VirtualQuery(a, &mi, sizeof mi) && mi.State == MEM_COMMIT &&
+            int alive;
+            if (a >= rb && a + t->len <= re) alive = 1;
+            else {
+                MEMORY_BASIC_INFORMATION mi;  // (a page the game has given back: not read at all)
+                alive = VirtualQuery(a, &mi, sizeof mi) && mi.State == MEM_COMMIT &&
                         !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (uint8_t *)mi.BaseAddress + mi.RegionSize >= a + t->len;
+                if (alive) rb = (uint8_t *)mi.BaseAddress, re = rb + mi.RegionSize;
+            }
             if (!alive || (memcmp(a, t->o, t->len) && memcmp(a, t->n, t->len))) {
                 t->at[k--] = t->at[--t->nat], gone++, ps->searched = 0;
                 continue;
@@ -736,6 +743,70 @@ static int ps_mus_ready(void) {  // (both copies, or after a minute at least one
     return 1;
 }
 static void ps_mus_write(int v, const char *dir) { ps_mus.searched = 1; ps_to(&ps_mus, v, dir); }
+
+// ---- (2026-12-25) blocks by theme, as in NSMB Wii: SMM2 has only three block packs (Normal, Dark, Yogan; picked
+// by Mush/WU_SceneDB.byml, shared with NSMBU), so snow and underground cannot have packs of their own. With the Wii
+// look on, the ? and brick textures of the pack in memory are rewritten when the theme is known (fuentes\
+// bloques_nieve.bin: Normal pack -> the Wii's grey snow set Pa0_jyotyu_setsugen; fuentes\bloques_chika.bin: Dark
+// pack's yellow ? -> the underground's blue one, Pa0_jyotyu_chika), and put back for any other theme. The theme comes
+// from the ground model the game asks for ("Model/..." through FMT_FN); the patches go in 1.5 s after the last block
+// animation was loaded (the decompressed bfres must be in memory by then).
+static PatchSet ps_snow = {"bloques_nieve.bin", "snow blocks", NULL, -1, 0, NULL};
+static PatchSet ps_chika = {"bloques_chika.bin", "underground ? block", NULL, -1, 0, NULL};
+static int theme_now = -1;       // 0 other, 1 snow, 2 underground
+static ULONGLONG theme_at;       // last ground / block animation load
+static int theme_dirty, theme_reload, theme_patched;
+static void theme_track(uint64_t *x) {
+    if (!is_str(x[1])) return;
+    const char *fmt = (const char *)(uintptr_t)x[1];
+    char buf[128];
+    const char *nm = NULL;
+    if (fmt[0] != 'M' || strncmp(fmt, "Model/", 6)) return;
+    if (!strcmp(fmt, "Model/%s%s.zs") && is_str(x[2])) nm = (const char *)(uintptr_t)x[2];
+    else if (!strcmp(fmt, "Model/%s_%s_%s%s.zs") && is_str(x[3]) && is_str(x[4]) && !strcmp((const char *)(uintptr_t)x[3], "Field")) {
+        snprintf(buf, sizeof buf, "WU_Field_%s", (const char *)(uintptr_t)x[4]);
+        nm = buf;
+    }
+    if (!nm || strncmp(nm, "WU_Field_", 9)) return;
+    nm += 9;
+    if (!strncmp(nm, "anime_", 6)) {
+        if (!strncmp(nm, "anime_block_hatena_", 19) || !strncmp(nm, "anime_block_renga_", 18))
+            theme_at = GetTickCount64(), theme_dirty = 1, theme_reload = 1;
+        return;
+    }
+    int t = !strncmp(nm, "snow", 4) ? 1 : !strncmp(nm, "underground", 11) ? 2 : 0;
+    theme_at = GetTickCount64(), theme_dirty = 1;
+    if (t != theme_now) {
+        static int nl;
+        if (nl < 60 && ++nl) LOG("[estilos] theme: %s -> %s blocks\n", nm, t == 1 ? "snow" : t == 2 ? "underground" : "usual");
+        theme_now = t;
+    }
+}
+static void theme_set(PatchSet *ps, int on, int search) {
+    if (ps->ntp < 0) ps_load(ps, VAR_DIR[1]);
+    if (ps->ntp <= 0) return;
+    if (search) ps->searched = 0;
+    else if (!ps->searched) ps->searched = 1;  // (no new load: only the copies already found)
+    ps_to(ps, on, VAR_DIR[1]);
+}
+static void theme_tick(void) {
+    if (!theme_dirty || GetTickCount64() - theme_at < 1500) return;
+    theme_dirty = 0;
+    int search = theme_reload;
+    theme_reload = 0;
+    if (applied != 1) {  // (NSMBU or another style: any copy we changed goes back to the Wii pack's own look)
+        if (theme_patched) theme_set(&ps_snow, 0, 0), theme_set(&ps_chika, 0, 0), theme_patched = 0;
+        return;
+    }
+    // (a set is searched for only when its theme is on: looking for the Dark pack while it is not loaded would mean a
+    // full search of the game's memory at every theme change; putting it back uses the copies already found)
+    static int snow_on, chika_on;
+    if (theme_now == 1) theme_set(&ps_snow, 1, search), snow_on = 1;
+    else if (snow_on) theme_set(&ps_snow, 0, 0), snow_on = 0;
+    if (theme_now == 2) theme_set(&ps_chika, 1, search), chika_on = 1;
+    else if (chika_on) theme_set(&ps_chika, 0, 0), chika_on = 0;
+    theme_patched = snow_on || chika_on;
+}
 
 // (the editor sends the Wii/DS button a press of its own when it starts (the ghost press of 2026-12-20, it began a
 // style change by itself): presses in the first 1.5 s after the editor starts (its idle step called again after a
@@ -1032,6 +1103,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);
     }
     (void)sp;
+    theme_tick();  // (2026-12-25: blocks by theme, see theme_track)
     if (addr == LOGOSET_FN) {  // (a pane's texture is set: only the menu's NSMBU button, given WU_Lyt_Logo_00)
         if (x[30] != LOGOSET_MENU_U_LR || !brti_named(x[1], LOGO_WU)) return 0;
         uint64_t t = logo_u();
@@ -1133,6 +1205,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         return 0;
     }
     if (addr == FMT_FN) {
+        theme_track(x);  // (2026-12-25: blocks by theme)
         static volatile LONG seen;
         if (!redirect(x) && variant && is_str(x[1]) && (!strncmp((const char *)(uintptr_t)x[1], "Model/", 6) ||
                                                          !strncmp((const char *)(uintptr_t)x[1], "Pack/", 5)) &&
