@@ -1,0 +1,43 @@
+"""NSMB Wii enemies that SMM2 does not have, drawn over SMM2 parts the Wii style does not use otherwise (no new part
+IDs: saved courses keep working). Same pipeline as enemy_wii.py (pre-rendered frame sequences re-rendered from the
+Wii model and animation, framed like the NSMBU frames they replace). Only the look changes; the behaviour is the host
+part's (see notas/enemigos_nuevos.md)."""
+import sys
+sys.path.insert(0, '/home/claude/tools')
+import enemy_wii as EW
+E = EW.E
+
+HOSTS = {
+    # Spike (throws rolling spike balls; NSMB Wii has no Spike) -> Huckit Crab (throws rocks)
+    'WU_Enemy_gabon': ('kanibo', -35, {'wait': E('kanibo', 'wait_L'), 'parawait': E('kanibo', 'wait_L'),
+                                        'throw': E('kanibo', 'throw_L1'), 'throw_held': E('kanibo', 'throw_L1')}),
+    'WU_Enemy_gabonball': ('kanibo', 0, {'ball_model': E('kanibo_rock')}),
+    # Goombrat (walks, turns at ledges; not in NSMB Wii) -> Walking Piranha Plant
+    'WU_Enemy_kakibo': ('pakkun_walk', -35, {'walk1': E('pakkun_walk', 'walk'), 'damage': E('pakkun_walk', 'walk', 8),
+                                              'swim': E('pakkun_walk', 'walk'), 'swim_wait': E('pakkun_walk', 'walk')}),
+    # Grinder / saw (moves on tracks, hurts; not in NSMB Wii) -> Urchin (moves on paths, hurts). (Fuzzy was tried:
+    # its fur and eyes are made by the Wii's TEV stages from an 8x8 texture, our renderer draws a black blob)
+    'WU_Object_saw': ('unizo', 0, {'saw_model': E('unizo', 'wait', 320),
+                                    'saw_maru_blink_model': E('unizo', 'wait', 320)}),
+}
+EW.ENEMIES.update(HOSTS)
+
+if __name__ == '__main__':
+    import os
+    from PIL import Image
+    out = sys.argv[1] if len(sys.argv) > 1 else '/mnt/user-data/outputs/subir/enemigos_nuevos'
+    os.makedirs(out + '/fuentes', exist_ok=True)
+    for name in (sys.argv[2:] or HOSTS):
+        data, sheets = EW.convert(name)
+        open(f'{out}/{name.replace("WU_", "WW_")}.Nin_NX_NVN.zs', 'wb').write(data)
+        rows = [r for g, r in sheets]
+        if rows:
+            w = max(sum(im.width for im in r[:12]) for r in rows); h = sum(max(im.height for im in r[:12]) for r in rows)
+            sheet = Image.new('RGBA', (w, h), (80, 110, 160, 255)); y = 0
+            for r in rows:
+                x = 0
+                for im in r[:12]:
+                    sheet.alpha_composite(im.convert('RGBA'), (x, y)); x += im.width
+                y += max(im.height for im in r[:12])
+            sheet.save(f'/home/claude/notas/enemigo_{name[3:]}.png')
+        print(name, len(data), [g for g, r in sheets])

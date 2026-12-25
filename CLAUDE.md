@@ -63,6 +63,13 @@ Comprobado en el juego:
     Posible: la animación sea la de la bellota agarrada (M_wsld_L/R).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
+- Enemigos nuevos del Wii (notas/enemigos_nuevos.md, tools/enemigos_nuevos.py), modelos.bin v5 (24 reg.) desplegado
+  25-12 11:35 sin reiniciar: Cangrejo Huckit sobre Spike (roca sobre su bola), Piraña andante sobre Goombrat, Erizo
+  sobre la sierra (cuerpo negro: revisar). Sin pieza: Broozer, Cheep Chomp, Para-Beetle, Crowber, Cooligan,
+  Bramball, Foo (elegir con Diego). Fuzzy/Amp: efectos de material sin resolver. Pendiente fácil: huevo de Spiny.
+- Fondos4 (notas/fondos.md) desplegados 25-12 11:33: cielo y barco con nubes del Wii (colores aún de NSMBU: máscaras
+  coloreadas por shader), nieve con Momi2 sin niebla (la subida antes salía a rayas), Env con nieve. Se ven al
+  reiniciar con el Wii.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
   desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. dv_flat ya no vacía el
   archivo si mat_mode falla (devuelve el original).
@@ -126,7 +133,10 @@ Comprobado en el juego:
    mach+0x4258 y otra máquina en mach+0x2088 (`penguin_items.log`). Hay que distinguirlo del champiñón: hacer un
    nivel nuevo con champiñón y pingüino y comparar la vtable del dueño. Luego cambiar Move(2)→Wait(3) solo en el
    pingüino.
-4. [ ] Segunda página en la rueda de objetos (pedido el 23-12). La rueda admite 12 y Items usa 10: caben Flor de
+4. [~] Segunda página: rueda_pagina.dll v2 desplegada 25-12 11:37 (Av Pág / Re Pág en la rueda de Items con el Wii;
+   engancha la consulta main+0x1922b20(categoría, hueco); Items = categoría 4, 8 piezas [31..37,101]; página 2 =
+   Flor de fuego y Superchampiñón de sustitutos). Falta el gancho al colocar que ponga la variante (hielo/mini).
+   Antes: Segunda página en la rueda de objetos (pedido el 23-12). La rueda admite 12 y Items usa 10: caben Flor de
    hielo y Minichampiñón sin segunda página (notas/rueda.md). Falta saber de dónde sale la lista: compilar y probar
    notas/rueda_proto.c (solo registra) abriendo la rueda de Items. 24-12 18:52: rueda_trazador.dll desplegado (solo
    registra en mods-code\rueda.log, gancho main+0x19128e0 "poner pieza en icono"). Falta: abrir la rueda de Items
@@ -172,7 +182,12 @@ Comprobado en el juego:
      del modelo y la textura sin volver azul el champiñón normal. El Champiñón raro no existe en v3.0.3.
 7. [ ] (Esperar VISTO BUENO del revisor) Mecánicas Wii: tierra que sube, plataformas giratorias (lift_zen_kaiten), champiñones que bailan, géiseres de
    arena (sandpillar.arc), arena movediza (obj_quicksand.arc) y zonas ocultas.
-8. [~] NSMB DS (notas/ds.md): ROM en su PC y desempaquetada en /home/claude/assets/nsmbds/; tools/ds_tiles.py (43
+8. [~] NSMB DS etapa 1 DESPLEGADA 25-12 11:36 (sin probar): terreno DS (tools/auto_ds.py, hq4x de 16 a 64 px) en
+   pradera, subterráneo, desierto, nieve, agua, cielo y barco (= volcán), día y noche → mods\nsmb_ds\romfs\Model\
+   WD_Field_*; bloques DS en mods\nsmb_ds\fuentes\WU_FieldAnime_*; estilos.c = estilos_ds.c (copia los WD_ sobre
+   los archivos que lee el juego; lo solo-Wii vuelve a NSMBU; botón DS activo si existe WD_Field_plain). Falta:
+   bosque, castillo, casa encantada (tabla de objetos distinta), enemigos, Mario, fondos, música.
+   Antes: NSMB DS (notas/ds.md): ROM en su PC y desempaquetada en /home/claude/assets/nsmbds/; tools/ds_tiles.py (43
    tilesets), ds_mdl.py (34 modelos con render; los de piel salen mal), ds_tex.py. Etapa 1 en curso (agente): terreno
    y bloques DS + activar el botón DS (estilos_ds.c). Pingüino v9 en curso: deslizar/saltar por la pared.
 

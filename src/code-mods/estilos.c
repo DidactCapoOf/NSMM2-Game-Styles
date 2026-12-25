@@ -147,6 +147,12 @@ static int have_file(int v, const char *name) {  // name: "WW_Field_plain.Nin_NX
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY) && mod_on(VAR_DIR[v]);
 }
 
+// (2026-12-25) NSMB DS stage 1: the DS button is on when the DS ground for the grassland is there
+static int ds_ready(void) {
+    DWORD a = GetFileAttributesA("mods\\nsmb_ds\\romfs\\Model\\WD_Field_plain.Nin_NX_NVN.zs");
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 static char ring[64][256];
 static volatile LONG ring_i;
 
@@ -897,9 +903,9 @@ static void recheck_memory(void) {
         any ? " any more" : "");
     ps_tex.searched = 0, ps_mod.searched = 0;
     ULONGLONG t0 = GetTickCount64();
-    ps_to(&ps_mod, applied, VAR_DIR[applied]);
+    ps_to(&ps_mod, applied == 1, VAR_DIR[1]);
     LOG("[estilos] recheck: models again in %llu ms (game's thread)\n", (unsigned long long)(GetTickCount64() - t0));
-    bg_start(applied, VAR_DIR[applied]);
+    bg_start(applied == 1, VAR_DIR[1]);
 }
 
 static void swap_to(int v) {
@@ -908,16 +914,24 @@ static void swap_to(int v) {
     int n = 0, want = 0;
     ULONGLONG t_start = GetTickCount64(), t_files;
     long long sk0 = put_skipped, wr0 = put_written;
-    const char *dir = VAR_DIR[v ? v : 1];  // (NSMBU's bytes go back into the Wii mod's files)
+    // (2026-12-25, NSMB DS stage 1: the files the game reads are always the Wii mod's (mods\nsmb_wii\romfs: the only
+    // one in mods.ini, and two mods with the same path would fight); the DS ground and blocks come from
+    // mods\nsmb_ds\romfs\Model\WD_Field_*.zs and mods\nsmb_ds\fuentes\WU_FieldAnime_*.pack. The Wii-only patches
+    // (models, textures, music, backgrounds, fog) are NSMBU's for DS.)
+    const char *dir = VAR_DIR[1];
+    const char *sdir = VAR_DIR[v ? v : 1];
+    const char *spfx = v == 2 ? "WD" : "WW";
+    int wv = v == 1;
     if (!mod_on(dir)) return;
     for (int t = 0; t < 10; t++)
         for (int d = 0; d < 2; d++) {
             const char *sfx = d ? "_D" : "";
             snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Model\\WU_Field_%s%s.Nin_NX_NVN.zs", dir, THEME[t], sfx);
             char ww[96];
-            snprintf(ww, sizeof ww, "WW_Field_%s%s.Nin_NX_NVN.zs", THEME[t], sfx);
-            if (v && listed(v, ww)) snprintf(src, sizeof src, "mods\\%s\\romfs\\Model\\%s", dir, ww);
-            else snprintf(src, sizeof src, ORIG "Model\\WU_Field_%s%s.Nin_NX_NVN.zs", THEME[t], sfx);
+            snprintf(ww, sizeof ww, "%s_Field_%s%s.Nin_NX_NVN.zs", spfx, THEME[t], sfx);
+            if (v && listed(v, ww)) snprintf(src, sizeof src, "mods\\%s\\romfs\\Model\\%s", sdir, ww);
+            if (!v || !listed(v, ww) || fsize(src) < 0)  // (DS: a theme not made yet keeps NSMBU's ground)
+                snprintf(src, sizeof src, ORIG "Model\\WU_Field_%s%s.Nin_NX_NVN.zs", THEME[t], sfx);
             if (fsize(dst) < 0) {
                 snprintf(src, sizeof src, ORIG "Model\\WU_Field_%s%s.Nin_NX_NVN.zs", THEME[t], sfx);
                 copy_new(dst, src);
@@ -934,7 +948,7 @@ static void swap_to(int v) {
             snprintf(ww, sizeof ww, "mods\\%s\\romfs\\Model\\WW_DV_%s%s.Nin_NX_NVN.zs", dir, THEME[t], DSFX[d]);
             if (fsize(ww) < 0) continue;
             snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Model\\WU_DV_%s%s.Nin_NX_NVN.zs", dir, THEME[t], DSFX[d]);
-            if (v) snprintf(src, sizeof src, "%s", ww);
+            if (wv) snprintf(src, sizeof src, "%s", ww);
             else snprintf(src, sizeof src, ORIG "Model\\WU_DV_%s%s.Nin_NX_NVN.zs", THEME[t], DSFX[d]);
             if (fsize(dst) < 0) {
                 snprintf(src, sizeof src, ORIG "Model\\WU_DV_%s%s.Nin_NX_NVN.zs", THEME[t], DSFX[d]);
@@ -949,13 +963,13 @@ static void swap_to(int v) {
         snprintf(ww, sizeof ww, "mods\\%s\\romfs\\Env\\WW_Cmn_DV.szs", dir);
         if (fsize(ww) >= 0) {
             snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Env\\Cmn_DV.szs", dir);
-            if (v) snprintf(src, sizeof src, "%s", ww);
+            if (wv) snprintf(src, sizeof src, "%s", ww);
             else snprintf(src, sizeof src, ORIG "Env\\Cmn_DV.szs");
             if (fsize(dst) < 0) {
                 char envdir[512];
                 snprintf(envdir, sizeof envdir, "mods\\%s\\romfs\\Env", dir);
                 CreateDirectoryA(envdir, NULL);
-                copy_new(dst, src);  // (v != 0: ya el de Wii; se usa desde el siguiente arranque)
+                copy_new(dst, src);  // (wv: ya el de Wii; se usa desde el siguiente arranque)
             } else
                 want++, n += put_over(dst, src, 0);
         }
@@ -963,7 +977,7 @@ static void swap_to(int v) {
     static const char *const ANIME[3] = {"Normal", "Dark", "Yogan"};  // (blocks and coins: ? block, brick...)
     for (int k = 0; k < 3; k++) {
         snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_FieldAnime_%s.pack", dir, ANIME[k]);
-        snprintf(src, sizeof src, "mods\\%s\\fuentes\\WU_FieldAnime_%s.pack", dir, ANIME[k]);
+        snprintf(src, sizeof src, "mods\\%s\\fuentes\\WU_FieldAnime_%s.pack", sdir, ANIME[k]);
         if (!v || fsize(src) < 0) snprintf(src, sizeof src, ORIG "Pack\\WU_FieldAnime_%s.pack", ANIME[k]);
         if (fsize(dst) < 0) continue;
         want++, n += put_over(dst, src, 0);
@@ -973,12 +987,12 @@ static void swap_to(int v) {
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
     snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
     t_files = GetTickCount64();
-    ps_to(&ps_mod, v, dir);
+    ps_to(&ps_mod, wv, dir);
     // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
     // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
     ULONGLONG t_models = GetTickCount64();
     sig_save();
-    bg_start(v, dir);
+    bg_start(wv, dir);
     swapped = v;
     mark_write(dir, v);
     LOG("[estilos] swap: files of %s written (%d of %d: %lld rewritten, %lld already so) | files %llu ms, models %llu ms "
@@ -1048,7 +1062,7 @@ __declspec(dllexport) void mod_init(void) {
         }
         fclose(f);
     }
-    if (mark_read(VAR_DIR[variant ? variant : 1]) == variant && !variant) {
+    if (mark_read(VAR_DIR[1]) == variant && !variant) {
         swapped = variant;  // (the files are NSMBU's already: nothing to do at the start)
         LOG("[estilos] files are NSMBU's already\n");
         return;
@@ -1241,7 +1255,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         uint32_t id2 = R32(ev + 0x10);
         if (id2 == 0xffffffffu) {  // (the Wii/DS button reaches this one too: same rewrite as below)
             int v = which_pane(R64(ev + 0x08));
-            if (v == 2) return 0;
+            if (v == 2 && !ds_ready()) return 0;
             if (v && !menu_armed && applied == v) return 0;
             if (v) {
                 W32(ev + 0x10, NSMBU_BTN);
@@ -1287,9 +1301,9 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
                     e[4], e[5], e[6], e[7], hx, hp);
             }
         }
-        if (v == 2) {  // (NSMB DS is not made yet: its button does nothing; pressed by chance it took the Wii's models away)
+        if (v == 2 && !ds_ready()) {  // (2026-12-25: works when mods\nsmb_ds has the DS ground; else as before)
             static int nds;
-            if (nds++ < 10) LOG("[estilos] DS press ignored (not ready)\n");
+            if (nds++ < 10) LOG("[estilos] DS press ignored (no mods\\nsmb_ds\\romfs\\Model\\WD_Field_plain)\n");
             return 0;
         }
         // (2026-12-24 15:48: only when that style is already the current one: the editor's own press at its start
