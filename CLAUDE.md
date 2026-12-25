@@ -79,6 +79,12 @@ Comprobado en el juego:
   mecanicas2/, también sobre v8: COMBINAR con enemigos3 antes de subir). enemigos3 HECHO (pack v9 sobre v8, md5
   3eeba9e1cf71; poo = Broozer / poo con alas = Crowber, netchi = Bramball, gessomini = Cheep Chomp fijo). Pedido a
   mecánicas2 que construya v10 sobre v9; subir v10 (incluye v9) cuando llegue.
+  **v10 completo + pack v10 (md5 03c4b7d01fef) + mecanicas.dll v2 subidos 25-12 17:35 con el juego cerrado.**
+  Mecánicas 2.ª tanda: veneno = arena movediza del Wii (todo el veneno con el Wii, también fuera del desierto),
+  veneno que sube = arena que sube (líquido), champiñón que bota sobre el Trampolín (se puede coger). Hundirse:
+  mecanicas.dll v2 engancha main+0x15e3fb0 y anota muertes en mods-code\mecanicas_diag.log (falta mec_arena_lr:
+  Diego tiene que morir una vez en el veneno). Pendiente: ciclo del géiser (main+0xf41af0), zonas ocultas (bloque
+  punteado apagado con tierra del Wii), champiñones que bailan.
 - Mario del Wii (notas/mario_wii.md): el Mario NSMBU de SMM2 YA es el del Wii (mallas, UV y texturas iguales) salvo la
   gorra (MH_model/SMH_model polygon3) → modelos.bin v6 con la gorra del Wii, completo (no el paso: el juego estaba
   cerrado) subido 25-12 17:05 + WU_Model_wii.pack v6. tools/mario_wii_*.py. Hélice: SMM2 tiene modelos e
