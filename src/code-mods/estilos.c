@@ -33,20 +33,49 @@
 // again, so the side panel shows NSMB Wii; the menu's NSMBU button is pointed, once, when the menu builds its buttons
 // (main+0x8b15f0(holder, tex) from main+0x18c8db4, LR main+0x18c8db8), at NSMB_LogoU_00^c: a copy of NSMBU's own logo
 // added to Edit_LeftParts_00's __Combined.bntx (LayoutEdit.pack), so that button always shows NSMBU.)
+// (2026-12-25: that copy has no descriptor slot in the log, so it is only used if it ever has one: see logo_scan.)
 #define LOGOSET_FN 0x70008b15f0ull
 #define LOGOSET_MENU_U_LR 0x70018c8db8ull
+#define MENUCLOSE_FN 0x70018c7c10ull  // (the style menu closes: the last thing APPLY_FN calls; x0 the menu)
+#define UISTYLE_FN 0x70018f5c20ull    // (the editor's panels take the new style: x0 the editor, x1 -> the style)
+#define SELECT_FN 0x70018d8b80ull     // (the selection frame goes to a style's button: x0 the window, w1 the style)
+#define FINDSLOT_FN 0x70017b9e10ull   // (a ground/background/block pack is looked for by name in its cache: x0, x1)
+#define SKIN_COMMIT_LR 0x7000e3ee20ull  // (SETSTATE_FN from the end of the skin manager's state 8: all loaded, shown)
 static const uint64_t HOOKS[] = {HILITE_FN, 0x70018c9280ull, 0x70018c9e30ull, APPLY_FN, FMT_FN, HEAP_FN, SETSTYLE_FN, DIALOG_FN,
-                                 COMMIT_FN, LOGOSET_FN};
+                                 COMMIT_FN, LOGOSET_FN, MENUCLOSE_FN, UISTYLE_FN, SELECT_FN, SKINCHK_FN, SETSTATE_FN, FINDSLOT_FN};
 // Going to or from an extra style (NSMB Wii/DS, which are NSMBU inside) is done as two real style changes: first to
 // 3D World (the game asks "the course will be reset" and clears it, like for 3D World, and everything is unloaded),
 // then, by itself, from 3D World to the style asked for, with the variant's files in place (everything loads again).
+// (2026-12-25, notas/estilos4.md: WITHOUT CLEARING THE COURSE. The above goes through 3D World only because NSMBU,
+// NSMB Wii and NSMB DS are all style 3 and the game does not reload a style that is already loaded. What the code
+// says (main.bin): the course is only cleared, and the question only asked, when one of the two styles is 3D World;
+// and in the course's own style change (main+0x1037c70) old == new skips the clearing AND the conversion of the
+// pieces (main+0x1038790). So with estilos_sin_borrar=1 (smm2mods.ini, the default):
+//   1. APPLY_FN sees another "current style" for the length of the call, so the game asks itself for a change 3 -> 3
+//      (the editor's state 8, no question); the course keeps its pieces as they are.
+//   2. The skin manager (main+0x2869bb8) is made to load SMW first (its own target, +0x54, at its state 2: the course
+//      knows nothing of it) and, when SMW is shown, NSMBU again: two ordinary loads. SMW is needed because the
+//      ground, the background and the blocks are kept in caches of two (one shown, one loading): the copy on screen
+//      can only be thrown away when another one is shown.
+//   3. Before NSMBU is loaded, the old WU_ entries of those caches are marked, and each one is thrown away when the
+//      game looks for its name: without that the game finds the ground of the other variant there and keeps it (it
+//      happened through 3D World too, log of 2026-12-25).
+// From SMB1/SMB3/SMW to a variant, or back, one ordinary change is enough (the pieces are converted as always).)
+static int opt_keep = 1;     // estilos_sin_borrar
+static int keep_bad;         // this session the way above did not work: through 3D World
+static int nb;               // 0 none, 1 asked, 2 style set (waiting for the skin manager), 3 loading SMW, 4 SMW shown
+                             // (waiting for the screen), 5 loading NSMBU again
+static int nb_v, nb_prev, nb_idle, nb_hold;
+static ULONGLONG nb_at, nb_t0;
+static uint64_t nb_ed;       // the editor whose "current style" is a false one for the length of APPLY_FN
+static int fields_v = -1;    // the variant of the WU_ entries in the caches (-1 unknown)
+static int stale_n, cap_fixed;  // (see forget_fields: marked entries; a cache left with room for one)
 static int applied;          // the variant of the editor's style now (0: the game's own style)
 static int pending = -1;     // the variant of the style change under way (-1 none)
 static int via3d;            // 1: the change under way is the first step (to 3D World)
 static int final_style = -1, final_variant;  // the second step
 static int second_ready;     // the first step is done: the second can be asked for
 static int seen_commit;
-static DWORD spy_until;
 static FILE *lg;
 static int variant;              // 0 none, 1 Wii, 2 DS
 static uint64_t pane_wii, pane_ds, pane_other[16];
@@ -412,12 +441,14 @@ static int made_after_start(const char *path) {  // (a file made since the game 
 static void ps_mus_find(const char *dir);
 static int ps_mus_ready(void);
 static void ps_mus_write(int v, const char *dir);
+static volatile LONG bg_files_only;  // (the game was just started again: its memory is new, only the files count)
+static int bg_fonly;                 // (the same, taken by the thread for this turn)
 static int music_to(int v, const char *dir) {  // (-> 1: the Wii music asked but the bank is not loaded yet)
     char man[512], dst[512], src[512], line[256];
     snprintf(man, sizeof man, "mods\\%s\\fuentes\\musica.txt", dir);
     FILE *f = fopen(man, "r");
     if (!f) return 0;
-    int deferred = 0;
+    int deferred = 0, fonly = bg_fonly;
 
     static const char *mk[] = {"Sound", "Sound\\Resource", "Sound\\Resource\\Stream"};
     for (int i = 0; i < 3; i++) {
@@ -427,7 +458,7 @@ static int music_to(int v, const char *dir) {  // (-> 1: the Wii music asked but
     {   // (the bank: every copy in memory. 2026-12-22: the game keeps two, the pack's and the sound system's own
         // (page-aligned, some bytes changed at load), and plays from the second: only the changed ranges are
         // written now, found by anchors like the textures (fuentes\banco_musica.bin))
-        ps_mus_find(dir);
+        if (!fonly) ps_mus_find(dir);
     }
     if (v && !ps_mus_ready()) {
         { LOG("[estilos] music: the bank is not in memory yet, NSMBU's music kept for now\n"); v = 0; deferred = 1; }
@@ -492,7 +523,7 @@ static int music_to(int v, const char *dir) {  // (-> 1: the Wii music asked but
     snprintf(src, sizeof src, "mods\\%s\\fuentes\\CourseSceneBGM_WU_wii.bars", dir);
     unsigned char *wb = slurp(src, &wl);
     if (fresh) LOG("[estilos] music: %d stream files made now, they count from the next start\n", fresh);
-    if (!v || (!fresh && n == want)) ps_mus_write(v, dir);
+    if (!fonly && (!v || (!fresh && n == want))) ps_mus_write(v, dir);
     free(ob), free(wb);
     LOG("[estilos] music of %s written (%d of %d)\n", v ? "NSMB Wii" : "NSMBU", n, want);
     return deferred;
@@ -511,6 +542,7 @@ typedef struct {
     TexPatch *tp;
     int ntp, searched;  // (ntp -1: not read yet)
     uint8_t *data;
+    int full_max, nfull;  // (full_max > 0: at most that many searches of the whole memory per start of the game)
 } PatchSet;
 static PatchSet ps_tex = {"texturas.bin", "textures", NULL, -1, 0, NULL};
 static PatchSet ps_mod = {"modelos.bin", "models", NULL, -1, 0, NULL};
@@ -670,7 +702,11 @@ static void ps_find(PatchSet *ps) {
             if (!want || fd.found < want) enough = 0;
         }
     }
-    if (!enough) {  // the whole memory, without the blocks already searched
+    // (2026-12-25, review 3: a block set with a piece that never turns up asked for a full search (0.5-0.8 s, the
+    // game's thread) at every load of the blocks: now one per start of the game; another only if it found nothing)
+    int full_no = !enough && ps->full_max && ps->nfull >= ps->full_max;
+    if (!enough && !full_no) {  // the whole memory, without the blocks already searched
+        ps->nfull++;
         full = 1;
         uint64_t a = 0x7000000000ull;
         while (a < 0x7800000000ull) {
@@ -687,13 +723,17 @@ static void ps_find(PatchSet *ps) {
         int *tot = hint_total_of(ps->what);
         if (tot) *tot = fd.found;
         LeaveCriticalSection(&hint_cs);
+        if (ps->full_max && !fd.found && ps->full_max < 3) ps->full_max++;
     }
+    if (full_no) LOG("[estilos] %s: not all in the usual places; no more full searches this time\n", ps->what);
     hint_save();
     free(seen);
     free(fd.next), free(fd.head);
     LOG("[estilos] %s: %d of %d found in memory (%s search, %llu MB in %llu ms)\n", ps->what, fd.found, ps->ntp,
         full ? "full" : "hinted", (unsigned long long)(fd.scanned >> 20), (unsigned long long)(GetTickCount64() - t0));
 }
+#define LOGO_LEN 30720  // (texturas.bin: the only piece of this size is WU_Lyt_Logo_00, the style logo)
+static int logo_u_ok;   // the menu's NSMBU button has a texture of its own (else the shared one stays NSMBU's)
 static void ps_to(PatchSet *ps, int v, const char *dir) {
     if (ps->ntp < 0) ps_load(ps, dir);
     if (!ps->ntp) return;
@@ -725,7 +765,7 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
                 t->at[k--] = t->at[--t->nat], gone++, ps->searched = 0;
                 continue;
             }
-            const uint8_t *want = v ? t->n : t->o;
+            const uint8_t *want = v && !(ps == &ps_tex && t->len == LOGO_LEN && !logo_u_ok) ? t->n : t->o;
             if (memcmp(a, want, t->len)) memcpy(a, want, t->len), n++;  // (perf v2: equal already: not written)
             else same++;
         }
@@ -761,11 +801,11 @@ static void ps_mus_write(int v, const char *dir) { ps_mus.searched = 1; ps_to(&p
 // pack's yellow ? -> the underground's blue one, Pa0_jyotyu_chika), and put back for any other theme. The theme comes
 // from the ground model the game asks for ("Model/..." through FMT_FN); the patches go in 1.5 s after the last block
 // animation was loaded (the decompressed bfres must be in memory by then).
-static PatchSet ps_snow = {"bloques_nieve.bin", "snow blocks", NULL, -1, 0, NULL};
-static PatchSet ps_chika = {"bloques_chika.bin", "underground ? block", NULL, -1, 0, NULL};
+static PatchSet ps_snow = {"bloques_nieve.bin", "snow blocks", NULL, -1, 0, NULL, 1, 0};
+static PatchSet ps_chika = {"bloques_chika.bin", "underground ? block", NULL, -1, 0, NULL, 1, 0};
 static int theme_now = -1;       // 0 other, 1 snow, 2 underground
 static ULONGLONG theme_at;       // last ground / block animation load
-static int theme_dirty, theme_reload, theme_patched;
+static int theme_dirty, theme_reload, theme_patched, snow_on, chika_on;
 static void theme_track(uint64_t *x) {
     if (!is_str(x[1])) return;
     const char *fmt = (const char *)(uintptr_t)x[1];
@@ -810,7 +850,6 @@ static void theme_tick(void) {
     }
     // (a set is searched for only when its theme is on: looking for the Dark pack while it is not loaded would mean a
     // full search of the game's memory at every theme change; putting it back uses the copies already found)
-    static int snow_on, chika_on;
     if (theme_now == 1) theme_set(&ps_snow, 1, search), snow_on = 1;
     else if (snow_on) theme_set(&ps_snow, 0, 0), snow_on = 0;
     if (theme_now == 2) theme_set(&ps_chika, 1, search), chika_on = 1;
@@ -843,6 +882,12 @@ static int bg_init;
 static volatile LONG bg_want = -1, bg_running, bg_retry_v = -1;
 static volatile ULONGLONG bg_retry_at;
 static const char *bg_dir;
+static volatile LONG bg_mem_new;  // (the copies this thread knows (textures, music bank) are of the memory before)
+static void ps_forget(PatchSet *ps) {
+    for (int i = 0; i < ps->ntp; i++) ps->tp[i].nat = 0, ps->tp[i].last = 0;
+    ps->searched = 0, ps->nfull = 0;
+    if (ps->full_max) ps->full_max = 1;
+}
 static DWORD WINAPI bg_main(LPVOID unused) {
     (void)unused;
     for (;;) {
@@ -851,9 +896,11 @@ static DWORD WINAPI bg_main(LPVOID unused) {
         EnterCriticalSection(&bg_cs);
         ULONGLONG t0 = GetTickCount64();
         long long sk0 = put_skipped, wr0 = put_written;
+        if (InterlockedExchange(&bg_mem_new, 0)) ps_forget(&ps_tex), ps_forget(&ps_mus);
+        bg_fonly = InterlockedExchange(&bg_files_only, 0) && !v;
         int deferred = music_to((int)v, bg_dir);
         ULONGLONG t1 = GetTickCount64();
-        tex_to((int)v, bg_dir);
+        if (!bg_fonly) tex_to((int)v, bg_dir);
         sig_save();
         LOG("[estilos] (own thread) music %llu ms (%lld files rewritten, %lld already so), textures %llu ms\n",
             (unsigned long long)(t1 - t0), put_written - wr0, put_skipped - sk0, (unsigned long long)(GetTickCount64() - t1));
@@ -1011,8 +1058,8 @@ static void swap_to(int v) {
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
     snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
     t_files = GetTickCount64();
-    if (v != 2) ps_to(&ps_mod_ds, 0, VAR_DIR[2]);  // (DS models back to NSMBU first: see ps_mod_ds)
-    ps_to(&ps_mod, wv, dir);
+    if (v != 2 && !(bg_files_only && !v)) ps_to(&ps_mod_ds, 0, VAR_DIR[2]);  // (DS models back to NSMBU first: see ps_mod_ds)
+    if (!(bg_files_only && !v)) ps_to(&ps_mod, wv, dir);
     if (v == 2) ps_to(&ps_mod_ds, 1, VAR_DIR[2]);
     // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
     // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
@@ -1052,8 +1099,50 @@ static DWORD WINAPI diag_music(LPVOID u) {
     }
     return 0;
 }
+static void opt_load(void) {
+    const char *e = getenv("RECOMP_MOD_INI");
+    FILE *f = fopen(e ? e : "smm2mods.ini", "r");
+    char l[512];
+    int v = 1;
+    while (f && fgets(l, sizeof l, f)) if (!strncmp(l, "estilos_sin_borrar=", 19)) v = atoi(l + 19) != 0;
+    if (f) fclose(f);
+    if (v != opt_keep) LOG("[estilos] estilos_sin_borrar=%d\n", v);
+    if (v && !opt_keep) keep_bad = 0;
+    opt_keep = v;
+}
+static uint64_t menu_win, pane_i[7];
+static int win_tries;
+static uint64_t logo_u_brti, logo_v_brti[3], hl_slot, hl_orig;
+static int logo_tries;
+// "Restart the Game" (F1) starts the game again in this same process: this DLL stays, with its variant, but the
+// game's memory is new. The first heap the game makes (sead::SystemManagers, once per start: log of 2026-12-25) tells.
+static void game_started(void) {
+    int dirty = applied || variant || via3d || second_ready || nb || swapped != 0;
+    LOG("[estilos] the game starts%s (variant %d applied %d via3d %d pending %d second %d nb %d files %d)\n",
+        dirty ? " again: back to NSMBU" : "", variant, applied, via3d, pending, second_ready, nb, swapped);
+    pending = -1, via3d = 0, final_style = -1, final_variant = 0, second_ready = 0, seen_commit = 0;
+    nb = 0, nb_ed = 0, keep_bad = 0, fields_v = -1, stale_n = 0, cap_fixed = 0;
+    last_commit = quiet_until = last_style_set = 0;
+    pane_wii = pane_ds = 0, n_other = 0, menu_win = 0, win_tries = 0;
+    memset(pane_i, 0, sizeof pane_i);
+    logo_u_brti = 0, logo_u_ok = 0, logo_tries = 0, hl_slot = 0;
+    memset(logo_v_brti, 0, sizeof logo_v_brti);
+    theme_now = -1, theme_dirty = theme_reload = theme_patched = snow_on = chika_on = 0;
+    ps_forget(&ps_mod), ps_forget(&ps_mod_ds), ps_forget(&ps_snow), ps_forget(&ps_chika);
+    InterlockedExchange(&bg_mem_new, 1);
+    InterlockedExchange(&bg_retry_v, -1);
+    if (!dirty) return;
+    applied = variant = 0;
+    if (swapped != 0) {
+        InterlockedExchange(&bg_files_only, 1);
+        swap_to(0);  // (now, before the game reads its files; the memory needs nothing: it is NSMBU's)
+        if (swapped != 0) InterlockedExchange(&bg_files_only, 0);  // (the mod is off in mods.ini)
+    }
+    save_state();
+}
 __declspec(dllexport) void mod_init(void) {
-    LOG("[estilos] loaded (perf v2: file signatures, hinted memory search)\n");
+    LOG("[estilos] loaded (estilos4: changes between NSMBU, Wii and DS without clearing the course)\n");
+    opt_load();
     if (!hint_init) InitializeCriticalSection(&hint_cs), hint_init = 1, hint_load();
     if (!sig_init) InitializeCriticalSection(&sig_cs), sig_init = 1;
     if (!bg_init) InitializeCriticalSection(&bg_cs), bg_init = 1;
@@ -1099,9 +1188,10 @@ __declspec(dllexport) void mod_init(void) {
 
 // ---- the menu's NSMBU button keeps NSMBU's logo (2026-12-24, enfoque 3): its own texture NSMB_LogoU_00^c (in the
 // menu's own layout, Edit_LeftParts_00), found in memory once and kept while it is still there.
+#define R8(a) (*(volatile uint8_t *)(uintptr_t)(a))
 #define R16(a) (*(volatile uint16_t *)(uintptr_t)(a))
 static const char *const LOGO_U = "NSMB_LogoU_00^c", *const LOGO_WU = "WU_Lyt_Logo_00";
-static uint64_t logo_u_brti;
+static const char *const LOGO_V[3] = {NULL, "NSMB_LogoWii_00^c", "NSMB_LogoDS_00^c"};
 static ULONGLONG logo_scan_at;
 static int brti_named(uint64_t t, const char *name) {  // (BRTI+0x60: the name, a u16 length then the characters)
     if (!guest_ptr(t) || (t & 7) || memcmp((const void *)(uintptr_t)t, "BRTI", 4)) return 0;
@@ -1109,35 +1199,171 @@ static int brti_named(uint64_t t, const char *name) {  // (BRTI+0x60: the name, 
     size_t l = strlen(name);
     return guest_ptr(n) && R16(n) == l && !memcmp((const void *)(uintptr_t)(n + 2), name, l);
 }
-static uint64_t logo_u(void) {  // (the game's thread, when the editor builds its menu: a memory search, once)
-    if (logo_u_brti && brti_named(logo_u_brti, LOGO_U)) return logo_u_brti;
-    logo_u_brti = 0;
-    // (perf v2: a whole-memory search on the game's thread; not found, it was repeated every 5 s: now at most 3
-    // times per load of this mod, 5 s and then 60 s apart)
-    static int logo_tries;
-    if (logo_tries >= 3) return 0;
-    if (logo_scan_at && GetTickCount64() - logo_scan_at < (logo_tries >= 2 ? 60000ull : 5000ull)) return 0;
+// (BRTI+0x90: the texture's descriptor slot; 0 = never registered: a view made from it shows no picture of its own.
+// Log of 2026-12-24/25: with NSMB_LogoU_00^c the NSMBU button's texture has slot 0 (the others 0x29d..0x2a1), so
+// that button and the panel's logo, which is set from the same object, were not showing it.)
+#define SLOT(t) R64((t) + 0x90)
+static void logo_scan(void) {  // (the game's thread, when the editor builds its menu: a memory search, once)
+    if (logo_u_brti && brti_named(logo_u_brti, LOGO_U)) return;
+    logo_u_brti = logo_v_brti[1] = logo_v_brti[2] = 0;
+    // (perf v2: a whole-memory search on the game's thread: at most 3 times per start, 5 s and then 60 s apart)
+    if (logo_tries >= 3) return;
+    if (logo_scan_at && GetTickCount64() - logo_scan_at < (logo_tries >= 2 ? 60000ull : 5000ull)) return;
     logo_scan_at = GetTickCount64();
     logo_tries++;
     MEMORY_BASIC_INFORMATION mi;
-    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull && !logo_u_brti; a += mi.RegionSize) {
+    for (uint64_t a = 0x7000000000ull; a < 0x7800000000ull && !(logo_u_brti && logo_v_brti[1] && logo_v_brti[2]); a += mi.RegionSize) {
         if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
         if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
             !(mi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY)))
             continue;
         const uint8_t *p = (const uint8_t *)mi.BaseAddress, *end = p + mi.RegionSize;
-        for (const uint8_t *q = p; q + 0x68 <= end; q += 8)
-            if (*(const uint32_t *)q == 0x49545242u && brti_named((uint64_t)(uintptr_t)q, LOGO_U)) {  // "BRTI"
-                logo_u_brti = (uint64_t)(uintptr_t)q;
-                break;
-            }
+        for (const uint8_t *q = p; q + 0x98 <= end; q += 8) {
+            if (*(const uint32_t *)q != 0x49545242u) continue;  // "BRTI"
+            uint64_t t = (uint64_t)(uintptr_t)q;
+            if (!logo_u_brti && brti_named(t, LOGO_U)) logo_u_brti = t;
+            for (int v = 1; v < 3; v++) if (!logo_v_brti[v] && brti_named(t, LOGO_V[v])) logo_v_brti[v] = t;
+        }
     }
-    LOG("[estilos] NSMBU's own logo for the menu (%s): %#llx, searched in %llu ms\n", LOGO_U,
-        (unsigned long long)logo_u_brti, (unsigned long long)(GetTickCount64() - logo_scan_at));
-    return logo_u_brti;
+    LOG("[estilos] own logos: NSMBU %#llx slot %#llx, Wii %#llx slot %#llx, DS %#llx slot %#llx (searched in %llu ms)\n",
+        (unsigned long long)logo_u_brti, logo_u_brti ? (unsigned long long)SLOT(logo_u_brti) : 0ull,
+        (unsigned long long)logo_v_brti[1], logo_v_brti[1] ? (unsigned long long)SLOT(logo_v_brti[1]) : 0ull,
+        (unsigned long long)logo_v_brti[2], logo_v_brti[2] ? (unsigned long long)SLOT(logo_v_brti[2]) : 0ull,
+        (unsigned long long)(GetTickCount64() - logo_scan_at));
+}
+
+// ---- the selection frame of the style menu (2026-12-25): the game puts it, when the menu opens and after "No"
+// (main+0x18d8b80), on the button with id 0x59 + style: NSMBU's for Wii/DS. Our two buttons are of the same class
+// (vtable main+0x29667b0), so the same request is written in theirs. The buttons are found in the window's list.
+#define PANE_VT 0x70029667b0ull
+static int btn_name(uint64_t o, uint64_t end) {  // -> the n of "L_SkinListBtn_0n" in the object, or -1
+    const char *p = (const char *)(uintptr_t)o;
+    for (int k = 0; k < 0x400 && o + k + 16 <= end; k++)
+        if (p[k] == 'L' && !memcmp(p + k, "L_SkinListBtn_0", 15)) return p[k + 15] >= '0' && p[k + 15] <= '6' ? p[k + 15] - '0' : -1;
+    return -1;
+}
+static void find_buttons(uint64_t win) {
+    if (win != menu_win) menu_win = win, win_tries = 0, memset(pane_i, 0, sizeof pane_i);
+    if (pane_wii) pane_i[5] = pane_wii;  // (what a press told is sure)
+    if (pane_ds) pane_i[6] = pane_ds;
+    if (pane_i[3] && pane_i[5] && pane_i[6]) return;
+    if (win_tries >= 3) return;
+    win_tries++;
+    MEMORY_BASIC_INFORMATION mi;  // (at most 3 times per window: the memory its objects are in)
+    if (!VirtualQuery((void *)(uintptr_t)win, &mi, sizeof mi) || mi.State != MEM_COMMIT) return;
+    uint64_t lo = (uint64_t)(uintptr_t)mi.BaseAddress, hi = lo + mi.RegionSize;
+#define INSIDE(a, n) ((a) >= lo && (a) < hi && (a) + (n) <= hi && !((a) & 7))
+    uint64_t seed = 0;
+    if (INSIDE(pane_wii, 0x400) && R64(pane_wii) == PANE_VT) seed = pane_wii;
+    for (int k = 0; !seed && k < 0x1000 && INSIDE(win + k, 8); k += 8) {
+        uint64_t q = R64(win + k);
+        if (INSIDE(q, 0x400) && R64(q) == PANE_VT) seed = q;
+        else if (INSIDE(q - 8, 0x400) && R64(q - 8) == PANE_VT) seed = q - 8;
+    }
+    int n = 0, found = 0;
+    for (int pass = 0; pass < 2 && !found; pass++)
+    for (uint64_t nd = seed ? (n = 0, seed + 8) : 0; nd && n < 1024; n++) {  // (node: +0 the one before, +8 the next)
+        uint64_t pn = nd - 8;
+        if (INSIDE(pn, 0x400) && R64(pn) == PANE_VT) {
+            int i = btn_name(pn, hi);
+            for (int k = 0x18; pass && i < 0 && k < 0x200; k += 8) {  // (or in an object it points to, as in which_pane)
+                uint64_t q = R64(pn + k);
+                if (INSIDE(q, 0x20) && q != win) i = btn_name(q, hi);
+            }
+            if (i >= 0 && !pane_i[i]) pane_i[i] = pn, found++;
+        }
+        nd = INSIDE(nd + 8, 8) ? R64(nd + 8) : 0;
+        if (!INSIDE(nd, 16) || nd == seed + 8) break;
+    }
+    LOG("[estilos] style menu %#llx: buttons NSMBU %#llx Wii %#llx DS %#llx (%d in the list)\n", (unsigned long long)win,
+        (unsigned long long)pane_i[3], (unsigned long long)pane_i[5], (unsigned long long)pane_i[6], n);
+}
+static void btn_select(uint64_t p, int on) {  // (what main+0x18d8bd0 (on) and main+0x18d8e18 (off) do)
+    if (!guest_ptr(p) || R64(p) != PANE_VT) return;
+    uint64_t o = R64(p + 0x320);
+    if (!guest_ptr(o)) return;
+    uint32_t st = R8(o + 0x20) && !R8(o + 0x21) ? R32(o + 0x24) : R32(o + 0x28);
+    if (on ? st == 0 : st == 1) W32(p + 0x2e0, (R32(p + 0x2e0) & ~3u) | (on ? 1u : 2u));
+    else if (!on) return;
+    W32(p + 0x2e0, R32(p + 0x2e0) | 4u);
+}
+
+// ---- the caches of the ground, the background and the blocks (scene +0x28, +0x190, +0x2f8): two entries of 0x68
+// bytes each ({heap, name}), a ring: +0 the entries, +8 how many fit, +0xc the oldest, +0x10 how many there are. The
+// game looks for the name (main+0x17b9e10); not found, it throws the oldest away if both are taken, and loads
+// (main+0x17ba3c0). The other variant's entries have the same names: they are marked here (first letter in lower case,
+// so they are not found; the game itself empties the name when it throws one away).
+static void forget_fields(void) {
+    uint64_t sc = R64(0x7002c57098ull);
+    static const int C[3] = {0x28, 0x190, 0x2f8};
+    if (!guest_ptr(sc)) return;
+    for (int c = 0; c < 3; c++) {
+        uint64_t b = sc + C[c], sl = R64(b);
+        uint32_t cap = R32(b + 8);
+        if (!guest_ptr(sl) || !cap || cap > 4) continue;
+        for (uint32_t i = 0; i < cap; i++) {
+            uint64_t e = sl + 0x68ull * i, nm = R64(e + 0x10);
+            if (!guest_ptr(R64(e)) || !guest_ptr(nm)) continue;
+            char *t = (char *)(uintptr_t)nm;
+            if (strncmp(t, "WU_", 3) && strncmp(t, "Pack/WU_", 8)) continue;
+            LOG("[estilos] cache +%#x: \"%.63s\" (state %u) is of the other variant\n", C[c], t, R32(e + 0x60));
+            if (R32(e + 0x60) == 2) t[0] |= 0x20, stale_n++;  // (2 = loaded; one still loading is left alone)
+        }
+    }
+}
+// (at FINDSLOT_FN: the name asked for has a marked entry: it is made the oldest, with no room for another, so that the
+// game throws it away before it loads the same file again: two copies of one file at once would mix up)
+static void find_slot(uint64_t b, uint64_t str) {
+    if (cap_fixed > 0 && guest_ptr(b) && R32(b + 8) == 1) W32(b + 8, 2), cap_fixed--;  // (loaded: room for two again)
+    if (!stale_n || !guest_ptr(b) || !str) return;
+    uint64_t sl = R64(b), q = R64(str + 8);
+    uint32_t cap = R32(b + 8), head = R32(b + 0xc), cnt = R32(b + 0x10);
+    if (!guest_ptr(sl) || cap != 2 || !q) return;
+    const char *want = (const char *)(uintptr_t)q;
+    for (uint32_t i = 0; i < cap; i++) {
+        uint64_t nm = R64(sl + 0x68ull * i + 0x10);
+        if (!guest_ptr(nm)) continue;
+        char *t = (char *)(uintptr_t)nm;
+        if (!t[0] || !(t[0] & 0x20) || t[0] != (want[0] | 0x20) || want[0] == t[0] || strcmp(t + 1, want + 1)) continue;
+        int how = 0;
+        if (cnt == 2) how = i == head ? 1 : (W32(b + 0xc, i), 2);
+        else if (cnt == 1 && head == 0 && i == 0) W32(b + 8, 1), cap_fixed++, how = 3;
+        LOG("[estilos] cache: \"%.63s\" of the other variant thrown away (%d of 2, way %d)\n", want, (int)cnt, how);
+        if (how) t[0] = 0, stale_n--;
+        return;
+    }
+}
+static int screen_busy(void) {  // (the ground, the blocks or the background just loaded are not on screen yet)
+    uint64_t f = R64(0x7002a8d580ull), a = R64(0x7002a5cbe0ull), d = R64(0x7002a59130ull);
+    return (guest_ptr(f) && R8(f + 0x278) ? 1 : 0) | (guest_ptr(a) && R8(a + 0x251) ? 2 : 0) | (guest_ptr(d) && R8(d + 0x210) ? 4 : 0);
+}
+// (the new way did not get to its end: the old one, through 3D World, with its question)
+static void keep_failed(uint64_t ed, const char *why) {
+    LOG("[estilos] change without clearing: NOT done (%s, step %d): through 3D World from now on\n", why, nb);
+    if (nb >= 2) applied = nb_prev;  // (what is on screen, if the player says No)
+    nb = 0, keep_bad = 1;
+    final_style = 3, final_variant = nb_v, via3d = 1, pending = nb_v;
+    W32(ed + 0x16c8, 4);
+    W64(ed + 0x2f0, R64(ed + 0x2f0) | 0x10000);
+    LOG_FLUSH();
 }
 
 __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
+    if (addr == SETSTATE_FN) {  // (every state machine of the game: nothing else here)
+        if (nb < 3 || x[30] != SKIN_COMMIT_LR || (uint32_t)x[1] != 0 || !guest_ptr(x[0]) || R64(x[0] - 8) != 0x7002869bb8ull) return 0;
+        if (nb == 3) {  // SMW is loaded: not finished yet (0), back to the check of what to load (2)
+            x[1] = 2;
+            nb = 4, nb_hold = 0, nb_at = GetTickCount64();
+            LOG("[estilos] step 1 of 2 done: SMW loaded in between (%llu ms)\n", (unsigned long long)(nb_at - nb_t0));
+        } else if (nb == 5) {
+            nb = 0;
+            LOG("[estilos] change without clearing: DONE, variant %d, %llu ms in all\n", applied, (unsigned long long)(GetTickCount64() - nb_t0));
+            LOG_FLUSH();
+        }
+        return 0;
+    }
+    if (addr == FINDSLOT_FN) { find_slot(x[0], x[1]); return 0; }
+    if (hl_slot) W64(hl_slot, hl_orig), hl_slot = 0;  // (the menu's own object back in its place, see HILITE_FN)
     if (bg_retry_v >= 0 && GetTickCount64() >= bg_retry_at) {  // (the music bank asked for again, see bg_main)
         LONG v = InterlockedExchange(&bg_retry_v, -1);
         if (v >= 0 && bg_dir) bg_start((int)v, bg_dir);
@@ -1146,11 +1372,14 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     theme_tick();  // (2026-12-25: blocks by theme, see theme_track)
     if (addr == LOGOSET_FN) {  // (a pane's texture is set: only the menu's NSMBU button, given WU_Lyt_Logo_00)
         if (x[30] != LOGOSET_MENU_U_LR || !brti_named(x[1], LOGO_WU)) return 0;
-        uint64_t t = logo_u();
+        logo_scan();
+        // (2026-12-25: only with a descriptor slot; without one the button keeps the shared logo, which then stays
+        // NSMBU's also with NSMB Wii on: see LOGO_LEN in ps_to)
+        logo_u_ok = logo_u_brti && SLOT(logo_u_brti);
         static int nl;
-        if (nl < 20 && ++nl) LOG("[estilos] menu's NSMBU button: %s %#llx -> %s %#llx\n", LOGO_WU, (unsigned long long)x[1],
-                                 LOGO_U, (unsigned long long)t);
-        if (t) x[1] = t;
+        if (nl < 20 && ++nl) LOG("[estilos] menu's NSMBU button: %s slot %#llx %s\n", LOGO_WU, (unsigned long long)SLOT(x[1]),
+                                 logo_u_ok ? "-> its own" : "kept (its own has no slot)");
+        if (logo_u_ok) x[1] = logo_u_brti;
         return 0;
     }
     if (addr == SETSTYLE_FN) {  // a style change is done (w1 the new style)
@@ -1163,6 +1392,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             save_state();
             return 0;
         }
+        if (nb) nb = nb == 1 && st == 3 ? 2 : 0, nb_at = GetTickCount64(), nb_idle = 0;
         int v = st == 3 && pending > 0 ? pending : 0;
         LOG("[estilos] style %d set (variant %d)\n", st, v);
         last_style_set = GetTickCount64();
@@ -1188,6 +1418,14 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             }
             last_commit = now;
         }
+        if (nb_ed) {  // (never expected: MENUCLOSE_FN did it)
+            if (R32(nb_ed + 0x16c4) == 2) W32(nb_ed + 0x16c4, 3);
+            LOG("[estilos] the editor's style put back late\n");
+            nb_ed = 0;
+        }
+        // (the editor is idle again: a change without clearing that is still under way did not work)
+        if (nb && guest_ptr(x[0]) && R32(x[0] + 0x16c4) == 3 && ++nb_idle > 60 && GetTickCount64() - nb_at > 3000)
+            keep_failed(x[0], nb == 1 ? "the editor did not take the request" : "the models were not asked for");
         if (!second_ready || !guest_ptr(x[0])) return 0;
         // (set right before the editor reads its requests: set earlier, the end of step 1 dropped it)
         if (R32(x[0] + 0x16c4) != 4 || ++second_ready < 10) return 0;
@@ -1214,24 +1452,63 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (five && !eight) {
             via3d = 0, final_style = -1, pending = -1, variant = applied;
             LOG("[estilos] style change cancelled\n");
+            swap_to(applied);  // (nothing to do, except after a change without clearing that failed)
         }
         return 0;
     }
-    if (addr == SETSTATE_FN && GetTickCount() < spy_until && x[30] >= 0x7000f00000ull && x[30] < 0x7001100000ull) {
-        LOG("[estilos] state %#llx -> %u (from main+%#llx) vt main+%#llx\n", (unsigned long long)x[0], (unsigned)x[1],
-            (unsigned long long)(x[30] - 0x7000000000ull), guest_ptr(x[0]) ? (unsigned long long)(R64(x[0] - 0x10) - 0x7000000000ull) : 0ull);
-    }
-    if (addr == SETSTATE_FN) {  // (spy: the skin manager's states, to see what starts a reload)
-        if (guest_ptr(x[0]) && R64(x[0] - 8) == 0x7002869bb8ull) {
-            uint64_t o = x[0] - 8;
-            LOG("[estilos] skinmgr %#llx state -> %u (from main+%#llx) target %d flag74 %u\n", (unsigned long long)o,
-                (unsigned)x[1], (unsigned long long)(x[30] - 0x7000000000ull), (int)R32(o + 0x54), R32(o + 0x74) & 0xff);
+    if (addr == MENUCLOSE_FN) {
+        if (nb_ed) {  // (the end of APPLY_FN: the editor's current style is NSMBU again)
+            W32(nb_ed + 0x16c4, 3);
+            LOG("[estilos] change asked without 3D World: next %d, request bits %#llx\n", (int)R32(nb_ed + 0x16c8),
+                (unsigned long long)R64(nb_ed + 0x2f0));
+            nb_ed = 0;
         }
         return 0;
     }
-    if (addr == SKINCHK_FN) {
-        LOG("[estilos] skin check: flag74 %u target %d loaded %d\n", R32(x[0] + 0x74) & 0xff, (int)R32(x[0] + 0x54),
-            guest_ptr(R64(0x7002c57098ull)) ? (int)R32(R64(0x7002c57098ull) + 0x460) : -9);
+    if (addr == UISTYLE_FN) {  // (the panels do nothing when the style is the same: they are told it was SMW's)
+        if (nb == 2 && guest_ptr(x[0]) && guest_ptr(x[1]) && R32(x[1]) == 3 && R32(x[0] + 0x16c4) == 3) W32(x[0] + 0x16c4, 2);
+        return 0;
+    }
+    if (addr == SELECT_FN) {
+        int st = (int)x[1], i = st == 3 && applied ? 4 + applied : st;
+        if (!guest_ptr(x[0]) || st < 0 || st > 4) return 0;
+        find_buttons(x[0]);
+        int ours = i >= 5 && pane_i[i];
+        if (ours) btn_select(pane_i[3], 0);
+        for (int k = 5; k <= 6; k++) if (k != i) btn_select(pane_i[k], 0);
+        static int nl;
+        if (nl < 30 && ++nl) LOG("[estilos] menu's frame: style %d variant %d -> button %d%s\n", st, applied, ours ? i : st,
+                                 i >= 5 && !ours ? " (ours not found)" : "");
+        if (!ours) return 0;
+        btn_select(pane_i[i], 1);
+        return 1;
+    }
+    if (addr == SKINCHK_FN) {  // (the skin manager, state 2: is the style asked for (+0x54) the one loaded?)
+        uint64_t m = x[0], sc = R64(0x7002c57098ull);
+        if (!guest_ptr(m) || !guest_ptr(sc) || !R8(m + 0x74)) return 0;
+        int want = (int)R32(m + 0x54), have = (int)R32(sc + 0x460);
+        if (nb == 2) {
+            if (want == 3 && have == 3) {
+                W32(m + 0x54, 2);
+                nb = 3;
+                LOG("[estilos] step 1 of 2: SMW's models in between (the course stays NSMBU's)\n");
+                return 0;
+            }
+            nb = 0;  // (something else was loaded: an ordinary load is enough)
+        } else if (nb == 4) {
+            // (the ground on screen must be SMW's before NSMBU's old one is thrown away)
+            int busy = screen_busy();
+            if ((busy || ++nb_hold < 30) && GetTickCount64() - nb_at < 3000) { x[0] = 0; return 1; }
+            W32(m + 0x54, 3);
+            want = 3, nb = 5;
+            LOG("[estilos] step 2 of 2: NSMBU's models again, variant %d (waited %llu ms%s)\n", applied,
+                (unsigned long long)(GetTickCount64() - nb_at), busy ? ", STILL BUSY: the ground is not reloaded" : "");
+            if (busy) { LOG("[estilos] busy %d\n", busy); fields_v = -1; return 0; }
+        }
+        if (want == 3 && have != 3) {
+            if (fields_v != swapped && have >= 0) forget_fields();  // (have -1: a scene that starts, nothing old)
+            fields_v = swapped;
+        }
         return 0;
     }
     if (addr == HEAP_FN) {
@@ -1240,6 +1517,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         // enemies added to the pack overflow them (alloc null -> crash): both get 64 MB more
         const char *nm = guest_ptr(x[1]) && guest_ptr(R64(x[1] + 8)) ? (const char *)(uintptr_t)R64(x[1] + 8) : "?";
         uint32_t sz = (uint32_t)x[0];
+        if (!strcmp(nm, "sead::SystemManagers")) game_started();
         // (a bigger SkinModelInstanceHeap: the game did not start any more [2026-12-20]; sizes only logged now)
         if (sz >= 0x400000u) LOG("[estilos] heap %s %u MB -> %u MB\n", nm, sz >> 20, (uint32_t)x[0] >> 20);
         return 0;
@@ -1270,6 +1548,23 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (dumped < 7) LOG("[estilos] cursor to current style (variant %d), wii pane %#llx ds %#llx\n", variant,
                             (unsigned long long)pane_wii, (unsigned long long)pane_ds);
         // (not skipped for Wii/DS: this call also refreshes the editor's style button, which kept 3D World's logo)
+        // (2026-12-25: that is all it does: the "targets" are the textures of the 5 logos ({vtable, slot, size}), and
+        // the one of the current style is set in the panel. For Wii/DS a copy with our logo's slot takes the place of
+        // NSMBU's for the length of this call; the copy is never freed: the panel may keep pointing at it.)
+        logo_scan();
+        if (applied && n == 5 && guest_ptr(a) && guest_ptr(R64(a + 24)) && guest_ptr(R64(m + 0x48)) &&
+            R32(R64(m + 0x48) + 0x16c4) == 3) {
+            static uint64_t *ti[3];
+            uint64_t sl = logo_v_brti[applied] ? SLOT(logo_v_brti[applied]) : 0;
+            if (sl && !ti[applied]) ti[applied] = calloc(4, 8);
+            if (sl && ti[applied]) {
+                memcpy(ti[applied], (const void *)(uintptr_t)R64(a + 24), 32);
+                ti[applied][1] = sl & 0xffffffffull;
+                hl_slot = a + 24, hl_orig = R64(a + 24);
+                W64(hl_slot, (uint64_t)(uintptr_t)ti[applied]);
+            }
+            LOG("[estilos] panel's logo: variant %d, slot %#llx%s\n", applied, (unsigned long long)sl, sl ? "" : " (none: NSMBU's logo)");
+        }
         return 0;
     }
     uint64_t ev = x[1];
@@ -1296,13 +1591,22 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
             variant = 0;
         }
         uint64_t ed = R64(x[0] + 0x48);
-        if (id2 >= 0x59 && id2 <= 0x5d || id2 == 0xffffffffu)
+        if ((id2 >= 0x59 && id2 <= 0x5d) || id2 == 0xffffffffu)
             LOG("[estilos] apply id %#x cur %d variant %d applied %d\n", id2, guest_ptr(ed) ? (int)R32(ed + 0x16c4) : -9, variant, applied);
         if (id2 >= 0x59 && id2 <= 0x5d) {
             int target = id2 == NSMBU_BTN ? variant : 0;
             uint32_t cur = guest_ptr(ed) ? R32(ed + 0x16c4) : 0;
-            pending = target, via3d = 0, second_ready = 0;
-            if (target != applied && id2 != 0x5d && cur != 4) {
+            pending = target, via3d = 0, second_ready = 0, nb = 0;
+            opt_load();
+            if (opt_keep && !keep_bad && target != applied && id2 != 0x5d && cur != 4) {
+                if (cur == 3 && id2 == NSMBU_BTN) {
+                    nb = 1, nb_v = target, nb_prev = applied, nb_idle = 0, nb_t0 = nb_at = GetTickCount64();
+                    nb_ed = ed;
+                    W32(ed + 0x16c4, 2);  // (until MENUCLOSE_FN: the game only asks for a change to another style)
+                }
+                LOG("[estilos] style change %d (variant %d) -> %d (variant %d): without 3D World%s\n", (int)cur, applied,
+                    (int)id2 - 0x59, target, nb ? ", the course as it is" : ", one ordinary change");
+            } else if (target != applied && id2 != 0x5d && cur != 4) {
                 // first step: a real change to 3D World (question, course cleared); the second step comes after
                 final_style = (int)id2 - 0x59, final_variant = target, via3d = 1;
                 W32(ev + 0x10, 0x5d);
@@ -1378,6 +1682,7 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         // three handlers: it still carries the Wii/DS pane, and taking it for NSMBU's would turn the variant off)
         static int seen_btn;
         if (seen_btn++ < 6) LOG("[estilos] style button %#x event: ev+8 %#llx\n", id, (unsigned long long)R64(ev + 8));
+        if (menu_win && guest_ptr(R64(ev + 8)) && R64(R64(ev + 8)) == PANE_VT) pane_i[id - 0x59] = R64(ev + 8);
         if (variant) LOG("[estilos] a normal style button (%#x): variant off\n", id);
         variant = 0;
     }
