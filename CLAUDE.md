@@ -70,6 +70,13 @@ Comprobado en el juego:
 - Fondos4 (notas/fondos.md) desplegados 25-12 11:33: cielo y barco con nubes del Wii (colores aún de NSMBU: máscaras
   coloreadas por shader), nieve con Momi2 sin niebla (la subida antes salía a rayas), Env con nieve. Se ven al
   reiniciar con el Wii.
+- 25-12 17:20 desplegado con el juego cerrado: modelos v8 completo + pack v8 (= v7 enemigos2 + mecánicas) y
+  mecanicas.dll: plataforma giratoria del Wii sobre el Balancín (gira sin parar, main+0x13d9950; mec_* en
+  smm2mods.ini), géiser de arena sobre el Remolino (solo aspecto). notas/mecanicas.md. DS etapa 2: terreno DS de
+  bosque/castillo/casa (tools/auto_ds2.py), Goomba y Piraña DS en mods\nsmb_ds\fuentes\modelos_ds.bin, estilos.c =
+  estilos_ds2.c (carga modelos_ds.bin solo con el DS). Diego eligió: Broozer→Rocky Wrench, Cheep Chomp→Blooper bebé,
+  Crowber→Rocky Wrench volando, Bramball→Stretch (agente enemigos3 → v9 sobre v8). Mecánicas 2.ª tanda (subir/
+  mecanicas2/, también sobre v8: COMBINAR con enemigos3 antes de subir).
 - Mario del Wii (notas/mario_wii.md): el Mario NSMBU de SMM2 YA es el del Wii (mallas, UV y texturas iguales) salvo la
   gorra (MH_model/SMH_model polygon3) → modelos.bin v6 con la gorra del Wii, completo (no el paso: el juego estaba
   cerrado) subido 25-12 17:05 + WU_Model_wii.pack v6. tools/mario_wii_*.py. Hélice: SMM2 tiene modelos e

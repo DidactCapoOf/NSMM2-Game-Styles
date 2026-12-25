@@ -514,6 +514,10 @@ typedef struct {
 } PatchSet;
 static PatchSet ps_tex = {"texturas.bin", "textures", NULL, -1, 0, NULL};
 static PatchSet ps_mod = {"modelos.bin", "models", NULL, -1, 0, NULL};
+// (2026-12-25, NSMB DS stage 2: mods\nsmb_ds\fuentes\modelos_ds.bin, tools/ds_enemy.py: the DS enemies (Goomba,
+// Piranha Plant) over the same copy of WU_Model.pack. Its "original" bytes are NSMBU's, like modelos.bin's, so the
+// Wii set is put back to NSMBU before the DS one is written, and the DS one put back before the Wii one.)
+static PatchSet ps_mod_ds = {"modelos_ds.bin", "DS models", NULL, -1, 0, NULL};
 static void ps_load(PatchSet *ps, const char *dir) {
     char path[512]; long sz = 0;
     snprintf(path, sizeof path, "mods\\%s\\fuentes\\%s", dir, ps->file);
@@ -726,7 +730,7 @@ static void ps_to(PatchSet *ps, int v, const char *dir) {
             else same++;
         }
     if (gone) LOG("[estilos] %s: %d copies no longer there, left alone\n", ps->what, gone);
-    LOG("[estilos] %s of %s written (%d, %d already so, %llu ms)\n", ps->what, v ? "NSMB Wii" : "NSMBU", n, same,
+    LOG("[estilos] %s of %s written (%d, %d already so, %llu ms)\n", ps->what, v ? (ps == &ps_mod_ds ? "NSMB DS" : "NSMB Wii") : "NSMBU", n, same,
         (unsigned long long)(GetTickCount64() - t0));
 }
 static void tex_to(int v, const char *dir) { ps_to(&ps_tex, v, dir); }
@@ -887,6 +891,25 @@ static void bg_start(int v, const char *dir) {
 // textures, the music bank and the models patched in memory are NSMBU's again. Seen when the editor starts: the
 // copies of the variant's textures found before no longer hold them -> everything written in memory again.)
 static void recheck_memory(void) {
+    if (applied == 2) {  // (DS: the Wii textures are NSMBU's on purpose; the DS models are what to look at)
+        if (ps_mod_ds.ntp <= 0) return;
+        int any = 0, ok = 0;
+        for (int i = 0; i < ps_mod_ds.ntp && !ok; i++)
+            for (int k = 0; k < ps_mod_ds.tp[i].nat && !ok; k++) {
+                MEMORY_BASIC_INFORMATION mi;  // (once per editor start, not per frame)
+                uint8_t *a = ps_mod_ds.tp[i].at[k];
+                any = 1;
+                if (VirtualQuery(a, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+                    (uint8_t *)mi.BaseAddress + mi.RegionSize >= a + ps_mod_ds.tp[i].len && !memcmp(a, ps_mod_ds.tp[i].n, ps_mod_ds.tp[i].len))
+                    ok = 1;
+            }
+        if (ok) return;
+        LOG("[estilos] the DS models are not in memory%s: written again\n", any ? " any more" : "");
+        ps_mod.searched = 0, ps_mod_ds.searched = 0;
+        ps_to(&ps_mod, 0, VAR_DIR[1]);
+        ps_to(&ps_mod_ds, 1, VAR_DIR[2]);
+        return;
+    }
     if (ps_tex.ntp <= 0) return;
     int any = 0, ok = 0;
     for (int i = 0; i < ps_tex.ntp && !ok; i++)
@@ -901,8 +924,9 @@ static void recheck_memory(void) {
     if (ok || !any) return;   // (never found: nothing to compare; no rewrite of all the music at every editor start)
     LOG("[estilos] the variant's textures are not in memory%s (the game was restarted?): all written again\n",
         any ? " any more" : "");
-    ps_tex.searched = 0, ps_mod.searched = 0;
+    ps_tex.searched = 0, ps_mod.searched = 0, ps_mod_ds.searched = 0;
     ULONGLONG t0 = GetTickCount64();
+    ps_to(&ps_mod_ds, 0, VAR_DIR[2]);
     ps_to(&ps_mod, applied == 1, VAR_DIR[1]);
     LOG("[estilos] recheck: models again in %llu ms (game's thread)\n", (unsigned long long)(GetTickCount64() - t0));
     bg_start(applied == 1, VAR_DIR[1]);
@@ -987,7 +1011,9 @@ static void swap_to(int v) {
     snprintf(dst, sizeof dst, "mods\\%s\\romfs\\Pack\\WU_Model.pack", dir);
     snprintf(src, sizeof src, ORIG "Pack\\WU_Model.pack");
     t_files = GetTickCount64();
+    if (v != 2) ps_to(&ps_mod_ds, 0, VAR_DIR[2]);  // (DS models back to NSMBU first: see ps_mod_ds)
     ps_to(&ps_mod, wv, dir);
+    if (v == 2) ps_to(&ps_mod_ds, 1, VAR_DIR[2]);
     // (music and the textures in memory: on a thread of their own, so the game is not held up while 200 MB of
     // music are copied and its memory is searched (held up for seconds at boot, the game crashed 2026-12-20))
     ULONGLONG t_models = GetTickCount64();
