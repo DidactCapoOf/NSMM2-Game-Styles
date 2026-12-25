@@ -84,6 +84,13 @@ Comprobado en el juego:
   nieve/subterráneo (notas/fondos.md), NSMB DS (notas/ds.md, /home/claude/extraido_ds/), música + bloques por tema
   (notas/musica.md, estilos_temas.c). Integrar cada resultado al llegar; no repetir trabajo ya hecho.
 
+- 25-12 11:25: Diego "el juego va lento cuando pongo items y cambio de página": congelaciones de 2,5-3,3 s a la vez
+  que rueda_trazador.dll registraba → sustituido por un mod vacío (no puedo borrar). Registro guardado en
+  notas/rueda_1225.log; agente de la rueda lo analiza. "Sigue importando todo" → agente de enemigos nuevos del Wii
+  (notas/enemigos_nuevos.md). Reanudados tras el límite: terreno v4, fondos4, DS etapa 1 (Diego ya pulsó el botón
+  DS: "not ready"), pingüino v9, música. Cambio de estilo ahora: ~1 s en el hilo del juego (modelos 875 ms) +
+  1,6 s de música en el otro hilo.
+
 ## Tareas (en orden; marca [x] al terminar)
 
 0. [~] **Estilos independientes** (pedido 24-12 14:50). Hecho y visto: el botón NSMBU ya muestra su logo con el Wii
