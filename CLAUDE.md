@@ -73,7 +73,12 @@ Comprobado en el juego:
 - Mario del Wii (notas/mario_wii.md): el Mario NSMBU de SMM2 YA es el del Wii (mallas, UV y texturas iguales) salvo la
   gorra (MH_model/SMH_model polygon3) → modelos.bin v6 con la gorra del Wii, completo (no el paso: el juego estaba
   cerrado) subido 25-12 17:05 + WU_Model_wii.pack v6. tools/mario_wii_*.py. Hélice: SMM2 tiene modelos e
-  ItemPropeller, sin comprobar si alguna pieza la da. Enemigos2 hará el v7 encima del v6.
+  ItemPropeller, sin comprobar si alguna pieza la da.
+- Enemigos 2.ª vuelta (notas/enemigos_nuevos.md §5): modelos.bin v7 completo + pack v7 subidos 25-12 17:10 (juego
+  cerrado): Erizo morado (colores de vértice: VC_FLOOR en enemy_wii.py), huevo de Spiny del Wii, Cooligan sobre Spike
+  Top azul, Para-Beetle sobre Spike Top azul con alas, objeto del pingüino y Wiggler sin colores de vértice sucios.
+  Fuzzy/Amp mejorados pero sin anfitrión. Preguntar a Diego: Broozer→Rocky Wrench, Cheep Chomp→Blooper bebé,
+  Crowber→Rocky Wrench volando, Bramball→Stretch, Foo→sin anfitrión.
 - Objetos etapa 2 (notas/hielo.md, mini.md; subir/objetos2/): marca = bit 0x4 de las banderas de la pieza (función
   main+0xea5e60, se guarda en el nivel); rueda_pagina marca Flor de fuego (34) y Superchampiñón (20) al agitar con el
   Wii (duda: si agitar llama a esa función para piezas sin variante; debug=1 → rueda_pagina.log). mini.dll: champiñón

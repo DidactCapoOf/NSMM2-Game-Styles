@@ -19,6 +19,11 @@ HOSTS = {
     # its fur and eyes are made by the Wii's TEV stages from an 8x8 texture, our renderer draws a black blob)
     'WU_Object_saw': ('unizo', 0, {'saw_model': E('unizo', 'wait', 320),
                                     'saw_maru_blink_model': E('unizo', 'wait', 320)}),
+    # (segunda vuelta, 25-12) blue Spike Top (NSMBU only: walks on any surface, fast; the Wii style's Spike Top is
+    # the red met_toge) -> Cooligan (slides along the ground; sunglasses attached at glasses_point). Its winged
+    # version ('fly' frames) -> Para-Beetle (flying Buzzy you can ride), from another Wii archive.
+    'WU_Enemy_togemetB': ('penguin2', -35, {'walk': E('penguin+glasses', 'attack_slow'),
+                                             'fly': E('met_pata:met_pata', 'wait')}),
 }
 EW.ENEMIES.update(HOSTS)
 

@@ -80,13 +80,80 @@ ENEMIES.update({
     'WU_Enemy_dossun': ('dossun', 0, {'dossun_close_edited': E('dossun'), 'dossun_look_edited': E('dossun'),
                                       'dossun_open_edited': E('dossun')}),
     'WU_Enemy_bubble': ('bubble', -30, {'bubble': E('bubble')}),
+    # (Lakitu's Spiny egg: NSMBU spins it over its Wait frames; the Wii's egg model, turned a full circle)
+    'WU_Enemy_paipo': ('paipo', 0, {'Wait': E('paipo', None, None, True)}),
     'WU_Enemy_nokonokoB': ('nokonokoA', -35, {'walkA': E('nokonokoA', 'walkA'), 'flyA': E('nokonokoA', 'flyA'),
                                                'revival': E('nokonoko_shell', 'revival_shell'),
                                                'Yrot_nokonokoA_shell': E('nokonoko_shell', None, None, True)}),
 })
 
 
+# (2026-12-25, segunda vuelta) baked vertex colours: on some Wii models they are not a plain multiply (the TEV uses
+# them as a mask for the light map), so multiplying makes them black or muddy: the Urchin's sphere (all black), the
+# Penguin Suit item's belly and feet, Wiggler's body. value = floor: colour = floor + (1 - floor) * vertex colour
+# (1.0 = white, as for the player's penguin model).
+VC_FLOOR = {'unizo': 1.0, 'I_penguin': 1.0, 'hanachan_body': 1.0, 'chorobon': 1.0, 'bilikyu': 1.0}
+# sphere-mapped shine of the Wii's env textures (TEV adds them: Fuzzy's and Amp's look comes mostly from them)
+ENV_ADD = {'chorobon': ('chorobon_env', 0.9), 'bilikyu': ('bilikyu_env', 0.9)}
+# texture levels lifted (Fuzzy's eyes: grey in the 8x8 texture, white after the TEV)
+TEX_LIFT = {'chorobon': {'chorobon': 1.9}}
+
+
+def _fix_mesh(arc, mesh):
+    f = VC_FLOOR.get(arc)
+    if f is None:
+        return mesh
+    return [(t, P, N, U, (f + (1 - f) * C) if len(C) else C) for t, P, N, U, C in mesh]
+
+
+def _env_add(arc, tex, rgba, nrm):
+    e = ENV_ADD.get(arc)
+    if not e or e[0] not in tex:
+        return rgba
+    env = np.asarray(tex[e[0]].convert('RGB'), np.float32) / 255
+    h, w = env.shape[:2]
+    u = ((nrm[..., 0] * 0.5 + 0.5) * (w - 1)).clip(0, w - 1).astype(int)
+    v = ((-nrm[..., 1] * 0.5 + 0.5) * (h - 1)).clip(0, h - 1).astype(int)
+    out = rgba.copy()
+    out[..., :3] = np.clip(out[..., :3] + env[v, u] * e[1] * (out[..., 3:4] > 0), 0, 1)
+    return out
+
+
+class Attached:
+    """A model with another drawn at one of its bones (Cooligan's sunglasses at glasses_point)."""
+    def __init__(self, base, extra, bone):
+        self.base, self.extra = base, extra
+        self.bone = [b['name'] for b in base.bones].index(bone)
+        self.bones = base.bones
+        self.bone_by_name = base.bone_by_name
+        self.objects = getattr(base, 'objects', [])
+    def pose(self, local=None):
+        return self.base.pose(local)
+    def mesh(self, W):
+        out = list(self.base.mesh(W))
+        M = W[self.bone]
+        for t, P, N, U, C in self.extra.mesh(self.extra.pose()):
+            if not len(P):
+                continue
+            P2 = (P.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]).reshape(P.shape)
+            N2 = (N.reshape(-1, 3) @ M[:3, :3].T).reshape(N.shape)
+            out.append((t, P2, N2, U, C))
+        return out
+
+
+ATTACH = {'penguin2': [('penguin+glasses', 'penguin', 'penguin_glasses', 'glasses_point')]}
+
+
 def load_wii(arc, model=None):
+    if model is None and arc in ATTACH:
+        models, tex, anims = _load_wii(arc)
+        for name, base, extra, bone in ATTACH[arc]:
+            models[name] = Attached(models[base], models[extra], bone)
+        return models, tex, anims
+    return _load_wii(arc, model)
+
+
+def _load_wii(arc, model=None):
     fs = wii_tex.u8_files(open(WIIOBJ + arc + '.arc', 'rb').read())
     d = [v for k, v in fs.items() if k.endswith('.brres')][0]
     if model is None:
@@ -100,10 +167,10 @@ def load_wii(arc, model=None):
     return m, tex, anims
 
 
-def render_frame(m, tex, anim, f, view, W, H, center, scale):
+def render_frame(m, tex, anim, f, view, W, H, center, scale, arc=None):
     loc = anim.local(m, f) if anim else None
-    rgba, nrm = sr.render(m.mesh(m.pose(loc)), tex, view, W * SS, H * SS, center, scale * SS)
-    return rgba, nrm
+    rgba, nrm = sr.render(_fix_mesh(arc, m.mesh(m.pose(loc))), tex, view, W * SS, H * SS, center, scale * SS)
+    return _env_add(arc, tex, rgba, nrm), nrm
 
 
 def down(rgba, nrm, W, H):
@@ -123,6 +190,11 @@ def bbox(alpha, th=0.5):
 def convert(name):
     arc, yaw, amap = ENEMIES[name]
     models, tex, anims = load_wii(arc)
+    for tn, k in TEX_LIFT.get(arc, {}).items():  # (levels lifted, see TEX_LIFT)
+        if tn in tex:
+            a = np.asarray(tex[tn], np.float32)
+            a[..., :3] = np.clip(a[..., :3] * k, 0, 255)
+            tex[tn] = Image.fromarray(a.astype(np.uint8))
     for a, b in TEXSWAP.get(name, {}).items():  # (colour variants: the Wii model's other texture)
         tex[a] = tex[b]
     pack = sarc(open(GAME + 'Pack/WU_Model.pack', 'rb').read())
@@ -144,8 +216,15 @@ def convert(name):
         if g not in amap:
             continue
         mname, wanim, cyc, spin = amap[g]
-        m = models[mname]
-        anim = anims.get(wanim) if wanim else None
+        g_arc, g_tex = arc, tex
+        if ':' in mname:  # (another Wii archive for this group: "arc:model", e.g. two enemies on one host part)
+            g_arc, mname = mname.split(':')
+            o_models, o_tex, o_anims = load_wii(g_arc)
+            m, g_tex = o_models[mname], {**tex, **o_tex}
+            anim = o_anims.get(wanim) if wanim else None
+        else:
+            m = models[mname]
+            anim = anims.get(wanim) if wanim else None
         keys = sorted(frames)
         span = (keys[-1] + (keys[1] - keys[0] if len(keys) > 1 else 1))
         # NSMBU framing of this animation (union of its albedo frames)
@@ -183,7 +262,7 @@ def convert(name):
         for k in keys:
             vk = view_of(k)
             Wk, Hk = infos[frames[k]['Alb']]['w'], infos[frames[k]['Alb']]['h']  # (frames can differ in size)
-            rgba, nrm = render_frame(m, tex, anim, fr_of(k), vk, Wk, Hk, vk.T @ center_view, scale * Wk / W)
+            rgba, nrm = render_frame(m, g_tex, anim, fr_of(k), vk, Wk, Hk, vk.T @ center_view, scale * Wk / W, g_arc)
             alb, nv = down(rgba, nrm, Wk, Hk)
             al8 = (np.clip(alb, 0, 1) * 255 + .5).astype(np.uint8)
             # (premultiplied-looking edges like NSMBU's: colour kept under transparent pixels)
