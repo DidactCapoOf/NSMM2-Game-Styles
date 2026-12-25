@@ -125,6 +125,10 @@ Comprobado en el juego:
   zonas ocultas sobre el Bloque P punteado (main+0xda4200). mec_arena / mec_geiser / mec_oculto = 0 las apagan;
   mec_debug=1 → mecanicas.log. Probar: bosque de noche, castillo (la lava debe matar), Remolino, pared de Bloques P.
   Champiñones que bailan: sin anfitrión. mec_arena_lr ya no se usa.
+- **enemigos.dll (nuevo) subido 25-12 con el juego cerrado, sin probar** (notas/enemigos_nuevos.md §7): Broozer corre
+  hacia Mario, no cava ni lanza, 3 pisotones; Cooligan desliza por el suelo, 2 pisotones; pisar la Piraña andante
+  hace daño; Crowber apagado (enem_crowber=1). enem=0 apaga todo; registro mods-code\enemigos.log. Falta combinar
+  en la v11 subir/enemigos4/entradas/WW_Enemy_poo. Siguiente: Bramball.
 - 25-12 21:56 agentes en marcha: estilos4 (sin borrar el nivel, resaltado del menú), mecanicas3, objetos3 (hielo y
   mini), enemigos4 (comportamiento), ds3. Entregan entradas sueltas sobre el pack v10; yo combino la v11.
 
