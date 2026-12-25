@@ -6,8 +6,8 @@
 // Settings in smm2mods.ini (read again when the file changes):
 //   mini=1               on (default 0)
 //   mini_debug=1         mini.log in the game folder: pickups (item kind), state changes, the scale candidates
-//   mini_key=118         a virtual-key code (118 = F7) that toggles Mini Mario for player 1 while held 0.3 s
-//                        (the test trigger until the Mini Mushroom's item is known); 0 = off
+//   mini_key=0           a virtual-key code (118 = F7) that toggles Mini Mario for player 1 while held 0.3 s
+//                        (test only; stage 2: off by default, the marked Super Mushroom gives Mini Mario)
 //   mini_item_kind=-1    the item kind (item+0xd20, 0 = Super Mushroom) whose pickup gives Mini Mario; -1 = none.
 //                        mini_debug logs the kind of every pickup to find it (the Super Mushroom with attribute 1)
 //   mini_jump=1.25       the launch vy of a jump x this (Wii: Mini Mario jumps higher)
@@ -64,7 +64,7 @@
 
 enum { ST_WALK = 1, ST_FALL = 2, ST_JUMP = 3, ST_CROUCH_JUMP = 7, ST_SWIM = 43, ST_FIRE_SWIM = 46 };
 
-static int m_on, m_debug, m_key = 118, m_item_kind = -1, m_water = 1, m_scale_off;
+static int m_on, m_debug, m_key = 0, m_item_kind = -1, m_water = 1, m_scale_off;
 static float m_jump = 1.25f, m_grav = 0.55f, m_fall_max = 2.0f, m_water_speed = 2.0f, m_box = 0.5f, m_scale = 0.5f;
 static long long m_ini_mtime = -2;
 static unsigned m_ticks;
@@ -101,6 +101,41 @@ static int readable(uint64_t a, size_t n) {
     return vq_cached(a, n);
 }
 
+// ---- (stage 2, 2026-12-25) the mark: a Super Mushroom placed in the NSMB Wii style and shaken in the editor gets bit
+// 0x4 in its course object's flags (rueda_pagina.dll, notas/rueda.md / mini.md). In the level the item has to find its
+// course object: a pointer field of the item whose target has the course type (s16) at +0x28 (editor/course object
+// layout, flags at +0x1c) or at +0x18 (the course file's raw layout, flags at +0x0c). The field is not known
+// statically: it is searched once at the first pickups (readable() is cached, pickups are rare) and kept.
+#define MARK_BIT 0x4u
+#define TYPE_MUSHROOM 20
+static int mark_off = -1, mark_layout;  // (item field holding the pointer; 0x28/0x1c or 0x18/0x0c)
+static int course_flags(uint64_t item, int type, uint32_t *flags) {
+    if (mark_off >= 0) {
+        uint64_t p = LD64(item + mark_off);
+        int to = mark_layout ? 0x18 : 0x28, fo = mark_layout ? 0x0c : 0x1c;
+        if (!readable(p, 0x30) || *(volatile int16_t *)(uintptr_t)(p + to) != type) return 0;
+        *flags = LD32(p + fo);
+        return 1;
+    }
+    static int tries;
+    if (tries++ > 20) return 0;  // (never found: not searched again)
+    for (uint32_t o = 0x8; o < 0xd40; o += 8) {
+        uint64_t p = LD64(item + o);
+        if (p < 0x7000000000ull || p >= 0x7f00000000ull || (p & 3) || !readable(p, 0x30)) continue;
+        for (int lay = 0; lay < 2; lay++) {
+            int to = lay ? 0x18 : 0x28, fo = lay ? 0x0c : 0x1c;
+            if (*(volatile int16_t *)(uintptr_t)(p + to) != type) continue;
+            uint32_t f = LD32(p + fo);
+            MLOG("[mini] course object candidate: item+%#x -> %#llx (%s layout), type %d, flags %08x\n", o,
+                 (unsigned long long)p, lay ? "raw" : "editor", type, f);
+            mark_off = (int)o, mark_layout = lay, *flags = f;
+            return 1;
+        }
+    }
+    MLOG("[mini] no course object found from the item (type %d)\n", type);
+    return 0;
+}
+
 static const char *ini_path(void) { return getenv("RECOMP_MOD_INI") ? getenv("RECOMP_MOD_INI") : "smm2mods.ini"; }
 static long long ini_mtime(void) { struct stat s; return stat(ini_path(), &s) ? -1 : (long long)s.st_mtime; }
 static void load_ini(void) {
@@ -113,7 +148,8 @@ static void load_ini(void) {
 #define KF(k, v) else if (!strncmp(l, k "=", sizeof k)) v = (float)atof(l + sizeof k)
             if (0) {}
             KI("mini", m_on); KI("mini_debug", m_debug); KI("mini_key", m_key); KI("mini_item_kind", m_item_kind);
-            KI("mini_water", m_water); KI("mini_scale_off", m_scale_off);
+            KI("mini_water", m_water); KI("mini_scale_off", m_scale_off); KI("mini_mark_off", mark_off);
+            KI("mini_mark_layout", mark_layout);
             KF("mini_jump", m_jump); KF("mini_gravity", m_grav); KF("mini_fall_max", m_fall_max);
             KF("mini_water_speed", m_water_speed); KF("mini_box", m_box); KF("mini_scale", m_scale);
         }
@@ -183,14 +219,17 @@ static int is_swim(uint32_t st) { return st >= ST_SWIM && st <= ST_FIRE_SWIM; }
 
 static void mini_step(uint64_t player) {
     if (m_ini_mtime == -2 || (m_ticks++ % 64 == 0 && ini_mtime() != m_ini_mtime)) load_ini();
-    if (!m_on || !player || !readable(player, 0x3000)) return;
-    Mini *m = slot(player, 1);
+    if (!player) return;
+    Mini *m = slot(player, 0);
+    if (!m_on && !(m && m->mini)) return;  // (stage 2: the marked mushroom turns it on without mini=1)
+    if (!readable(player, 0x3000)) return;
+    if (!m) m = slot(player, 1);
     int wii = wii_style();
     uint32_t st = LD32(player + P_STATE), form = LD32(player + P_FORM);
 
     // the test key (player 1): held 0.3 s toggles
     static int held;
-    if (m_key && player1(player)) {
+    if (m_on && m_key && player1(player)) {
         if (GetAsyncKeyState(m_key) & 0x8000) {
             if (++held == 18 && wii) set_mini(m, !m->mini, "test key");
         } else held = 0;
@@ -256,16 +295,18 @@ EXPORT int mod_hook_list(uint64_t *out, int max) {
 
 EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
-    if (!m_on) return 0;
     if (addr == FORM_REQUEST) {  // the item pickup's form request: which item, and is it the Mini Mushroom?
         if (x[30] != PICKUP_LR || !readable(x[19], 0xd40) || !readable(x[1], 4)) return 0;
         uint64_t item = x[19], player = x[0];
         int kind = (int)LD32(item + 0xd20), want = (int)LD32(x[1]);
         static int n;
-        if (n++ < 100) MLOG("[mini] pickup: item %#llx vtable main+%#llx kind %d (+0xd24 %u +0xd28 %u +0xd2c %u) -> form %d, player form %u\n",
-                            (unsigned long long)item, (unsigned long long)(LD64(item) - 0x7000000000ull), kind,
+        uint32_t cflags = 0;
+        int marked = kind == 0 && wii_style() && course_flags(item, TYPE_MUSHROOM, &cflags) && (cflags & MARK_BIT);
+        if (n++ < 100) MLOG("[mini] pickup%s: item %#llx vtable main+%#llx kind %d (+0xd24 %u +0xd28 %u +0xd2c %u) -> form %d, player form %u\n",
+                            marked ? " (marked: Mini Mushroom)" : "", (unsigned long long)item,
+                            (unsigned long long)(LD64(item) - 0x7000000000ull), kind,
                             LD32(item + 0xd24), LD32(item + 0xd28), LD32(item + 0xd2c), want, LD32(player + P_FORM));
-        if (m_item_kind >= 0 && kind == m_item_kind && wii_style()) {
+        if (marked || (m_item_kind >= 0 && kind == m_item_kind && wii_style())) {
             Mini *m = slot(player, 1);
             set_mini(m, 1, "Mini Mushroom");
             // (small Mario for the game: a Super / Fire Mario shrinks, as with the Wii's Mini Mushroom. Already
@@ -278,8 +319,9 @@ EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     }
     if (addr == CHANGE_STATE) {  // into the water at speed: stays on the surface (Wii)
         uint64_t player = x[0] - 0x3f0;
+        if (!is_swim((uint32_t)x[1])) return 0;
         Mini *m = slot(player, 0);
-        if (!m || !m->mini || !m_water || !is_swim((uint32_t)x[1])) return 0;
+        if (!m || !m->mini || !m_water) return 0;
         uint32_t cur = LD32(player + P_STATE);
         if (is_swim(cur)) return 0;
         float speed = getf(player + P_SPEED);

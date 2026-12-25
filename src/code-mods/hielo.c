@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include <windows.h>
 
@@ -30,7 +31,11 @@
 #define H_FLOWER_SPEED (MAIN + 0x13538b0)
 #define H_BALL_START (MAIN + 0xdf1750)
 #define H_BALL_MODEL (MAIN + 0xdf1d00)
-#define FLOWER_VARIANT 0x10000000u
+#define FLOWER_VARIANT 0x10000000u  // (stage 1 guess; +0x520 is a runtime flag word: probably NOT the variant)
+#define FORM_REQUEST (MAIN + 0x15a94a0)  // (player, int *form) — the item pickup calls it with LR = PICKUP_LR, x19 = item
+#define PICKUP_LR (MAIN + 0x1350378)
+#define MARK_BIT 0x4u                    // course object flags (+0x1c): the "shaken" attribute, set by rueda_pagina.dll
+#define TYPE_FLOWER 34
 #define P_FORM 0x4a8
 #define FORM_FIRE 2
 
@@ -69,6 +74,35 @@ static int wii_on(void) {  // (estilos writes "<pid> <variant>" here; 1 = NSMB W
     return v;
 }
 
+// ---- (stage 2) the mark: the item's course object (a pointer field of the item, searched once at the first pickups,
+// as mini.c) with type 34 at +0x28 and flags at +0x1c (or the raw course layout: type +0x18, flags +0x0c).
+static int mark_off = -1, mark_layout;
+static int course_flags(uint64_t item, int type, uint32_t *flags) {
+    if (mark_off >= 0) {
+        uint64_t p = LD64(item + mark_off);
+        int to = mark_layout ? 0x18 : 0x28, fo = mark_layout ? 0x0c : 0x1c;
+        if (!readable(p, 0x30) || *(volatile int16_t *)(uintptr_t)(p + to) != type) return 0;
+        *flags = LD32(p + fo);
+        return 1;
+    }
+    static int tries;
+    if (tries++ > 20) return 0;
+    for (uint32_t o = 0x8; o < 0xd40; o += 8) {
+        uint64_t p = LD64(item + o);
+        if (p < MAIN || p >= 0x7f00000000ull || (p & 3) || !readable(p, 0x30)) continue;
+        for (int lay = 0; lay < 2; lay++) {
+            int to = lay ? 0x18 : 0x28, fo = lay ? 0x0c : 0x1c;
+            if (*(volatile int16_t *)(uintptr_t)(p + to) != type) continue;
+            LOG("[hielo] course object candidate: item+%#x -> %#llx (%s layout), flags %08x\n", o,
+                (unsigned long long)p, lay ? "raw" : "editor", LD32(p + fo));
+            mark_off = (int)o, mark_layout = lay, *flags = LD32(p + fo);
+            return 1;
+        }
+    }
+    LOG("[hielo] no course object found from the flower\n");
+    return 0;
+}
+
 // ---- Ice Mario bookkeeping: the last flower seen with the variant bit, the player who became Fire right after
 static uint64_t last_ice_flower; static DWORD last_ice_t;
 static struct { uint64_t player; uint32_t form; int ice; } pl[4];
@@ -76,15 +110,23 @@ static struct { uint64_t player; uint32_t form; int ice; } pl[4];
 EXPORT void mod_init(void) {
     lg = fopen("mods-code\\hielo.log", "a");
     FILE *f = fopen("mods-code\\hielo.ini", "r");
-    if (f) { char l[128]; while (fgets(l, sizeof l, f)) if (!strncmp(l, "hielo=", 6)) on = l[6] != '0'; fclose(f); }
+    if (f) {
+        char l[128];
+        while (fgets(l, sizeof l, f)) {
+            if (!strncmp(l, "hielo=", 6)) on = l[6] != '0';
+            else if (!strncmp(l, "mark_off=", 9)) mark_off = atoi(l + 9);
+            else if (!strncmp(l, "mark_layout=", 12)) mark_layout = atoi(l + 12);
+        }
+        fclose(f);
+    }
     memset(pl, 0, sizeof pl); nlog = 0;
-    LOG("[hielo] loaded (stage 1: tracer), on=%d\n", on);
+    LOG("[hielo] loaded (stage 2: marked flower -> Ice Mario), on=%d\n", on);
 }
 
 EXPORT int mod_hook_list(uint64_t *out, int max) {
-    const uint64_t H[] = {H_FLOWER_SPEED, H_BALL_START, H_BALL_MODEL};
+    const uint64_t H[] = {H_FLOWER_SPEED, H_BALL_START, H_BALL_MODEL, FORM_REQUEST};
     int n = 0;
-    for (; n < 3 && n < max; n++) out[n] = H[n];
+    for (; n < 4 && n < max; n++) out[n] = H[n];
     return n;
 }
 
@@ -97,6 +139,18 @@ static void dump_floats(const char *what, uint64_t a, uint32_t from, uint32_t to
 EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     (void)sp;
     if (!on) return 0;
+    if (addr == FORM_REQUEST) {  // a pickup: is it a marked fire flower (Ice Flower) in the Wii style?
+        if (x[30] != PICKUP_LR || !readable(x[19], 0xd40)) return 0;
+        uint64_t item = x[19];
+        if (LD64(item) != VT_FIREFLOWER) return 0;
+        uint32_t cf = 0;
+        int marked = wii_on() && course_flags(item, TYPE_FLOWER, &cf) && (cf & MARK_BIT);
+        static int n;
+        if (n++ < 60) LOG("[hielo] fire flower picked up %#llx: course flags %08x%s\n", (unsigned long long)item, cf,
+                          marked ? " (marked: Ice Flower)" : "");
+        if (marked) last_ice_flower = item, last_ice_t = GetTickCount();
+        return 0;
+    }
     uint64_t a = x[0];
     if (!readable(a, 0x700)) return 0;
     if (addr == H_FLOWER_SPEED) {
@@ -106,7 +160,7 @@ EXPORT int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
         if (n++ < 60)
             LOG("[hielo] fire flower %#llx starts: +0x520 %08x (variant bit %d) +0x524 %08x +0x2b8 %u wii %d\n",
                 (unsigned long long)a, fl, (fl & FLOWER_VARIANT) != 0, LD32(a + 0x524), LD32(a + 0x2b8) & 0xff, wii_on());
-        if ((fl & FLOWER_VARIANT) && wii_on()) last_ice_flower = a, last_ice_t = GetTickCount();
+        // (stage 1 heuristic removed: the mark is read at pickup, see FORM_REQUEST)
         return 0;
     }
     if (addr == H_BALL_START || addr == H_BALL_MODEL) {

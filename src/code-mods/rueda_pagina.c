@@ -36,6 +36,18 @@
 #define G(off) (0x7000000000ull + (off))
 #define LIST_FN G(0x1922b20)    // part table lookup, normal styles (w0 category, w1 slot) -> u32*
 #define RINGSM_FN G(0x1914470)  // the ring's state machine: called often while it is open (keys are read here)
+// (stage 2, 2026-12-25) a placed part's attribute ("the variant when shaken"): main+0xea5e60(part, w1 attribute) is
+// the editor's common "change attribute" (reached by the debug command ChangeAttributeOfParts at main+0x194cab0 via
+// main+0xf4c280); it calls the part's vtable +0x5f8, whose usual body sets bit 0x4 of the course object's flags when
+// the attribute is 1 and the part type allows it (EditDB entry +0x41). The course object of a part is [part+0x320]:
+// +0x1c flags, +0x28 s16 course type (20 Super Mushroom, 34 Fire Flower). The Fire Flower and the Super Mushroom do not
+// allow it in NSMBU: in the NSMB Wii style this mod sets the bit itself, so the mark is saved with the course (the flags
+// field is the course file's own) and read back by hielo.dll / mini.dll in the level (Ice Flower / Mini Mushroom).
+#define ATTR_FN G(0xea5e60)
+#define PART_DATA 0x320
+#define PD_FLAGS 0x1c
+#define PD_TYPE 0x28
+#define MARK_BIT 0x4u
 
 // the normal styles' tables (main+0x23d822c..; from main+0x1922b20's switch): address and number of slots
 static const struct { uint32_t off; int n; } TBL[12] = {
@@ -49,6 +61,7 @@ static int page2n;
 static int cfg_enabled = 1, cfg_only_wii = 1, cfg_cat = 4, cfg_debug = 0;
 static uint32_t cfg_page2[16] = {34, 33};
 static int cfg_np2 = 2;
+static int cfg_mark = 1, cfg_flower_id = 34, cfg_mush_id = 20;
 static volatile int page = 1;
 static int ready;
 static FILE *lg;
@@ -79,6 +92,9 @@ static void load_ini(void) {
         else if (!strncmp(line, "only_wii=", 9)) cfg_only_wii = atoi(line + 9);
         else if (!strncmp(line, "category=", 9)) cfg_cat = atoi(line + 9);
         else if (!strncmp(line, "debug=", 6)) cfg_debug = atoi(line + 6);
+        else if (!strncmp(line, "mark=", 5)) cfg_mark = atoi(line + 5);
+        else if (!strncmp(line, "flower_id=", 10)) cfg_flower_id = atoi(line + 10);
+        else if (!strncmp(line, "mushroom_id=", 12)) cfg_mush_id = atoi(line + 12);
         else if (!strncmp(line, "page2=", 6)) {
             cfg_np2 = 0;
             for (char *p = line + 6; *p && cfg_np2 < 16;) {
@@ -132,6 +148,7 @@ __declspec(dllexport) int mod_hook_list(uint64_t *out, int max) {
     int n = 0;
     if (n < max) out[n++] = LIST_FN;
     if (n < max) out[n++] = RINGSM_FN;
+    if (cfg_mark && n < max) out[n++] = ATTR_FN;  // (called only when a part's attribute changes: no per-frame cost)
     return n;
 }
 __declspec(dllexport) void mod_init(void) {
@@ -152,6 +169,29 @@ __declspec(dllexport) int mod_on_call(uint64_t addr, uint64_t *x, uint64_t sp) {
     if (!cfg_enabled || !ready) return 0;
     if (addr == RINGSM_FN) {
         poll_keys();
+        return 0;
+    }
+    if (addr == ATTR_FN) {
+        // (the mark: before the game's own code runs, so its undo copy and its redraw see the new flags)
+        uint64_t part = x[0];
+        if (part < G(0) || part >= 0x7f00000000ull) return 0;
+        uint64_t d = *(volatile uint64_t *)(uintptr_t)(part + PART_DATA);
+        if (d < G(0) || d >= 0x7f00000000ull) return 0;
+        int type = *(volatile int16_t *)(uintptr_t)(d + PD_TYPE);
+        uint32_t attr = (uint32_t)x[1];
+        if (cfg_debug && nlog < 200) LOG("[rueda] attribute change: part %#llx type %d attr %u flags %08x page %d\n",
+                                         (unsigned long long)part, type, attr,
+                                         *(volatile uint32_t *)(uintptr_t)(d + PD_FLAGS), page);
+        if (!cfg_mark || (type != cfg_flower_id && type != cfg_mush_id)) return 0;
+        if (cfg_only_wii && !wii_variant()) return 0;
+        volatile uint32_t *fl = (volatile uint32_t *)(uintptr_t)(d + PD_FLAGS);
+        uint32_t want = attr ? (*fl | MARK_BIT) : (*fl & ~MARK_BIT);
+        if (want != *fl) {
+            *fl = want;
+            LOG("[rueda] %s %s (part %#llx, flags %08x)\n", type == cfg_flower_id ? "Fire Flower" : "Super Mushroom",
+                attr ? "marked: Ice Flower / Mini Mushroom" : "mark removed", (unsigned long long)part, want);
+            if (lg) fflush(lg);
+        }
         return 0;
     }
     if (addr != LIST_FN) return 0;

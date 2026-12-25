@@ -70,6 +70,16 @@ Comprobado en el juego:
 - Fondos4 (notas/fondos.md) desplegados 25-12 11:33: cielo y barco con nubes del Wii (colores aún de NSMBU: máscaras
   coloreadas por shader), nieve con Momi2 sin niebla (la subida antes salía a rayas), Env con nieve. Se ven al
   reiniciar con el Wii.
+- Mario del Wii (notas/mario_wii.md): el Mario NSMBU de SMM2 YA es el del Wii (mallas, UV y texturas iguales) salvo la
+  gorra (MH_model/SMH_model polygon3) → modelos.bin v6 con la gorra del Wii, completo (no el paso: el juego estaba
+  cerrado) subido 25-12 17:05 + WU_Model_wii.pack v6. tools/mario_wii_*.py. Hélice: SMM2 tiene modelos e
+  ItemPropeller, sin comprobar si alguna pieza la da. Enemigos2 hará el v7 encima del v6.
+- Objetos etapa 2 (notas/hielo.md, mini.md; subir/objetos2/): marca = bit 0x4 de las banderas de la pieza (función
+  main+0xea5e60, se guarda en el nivel); rueda_pagina marca Flor de fuego (34) y Superchampiñón (20) al agitar con el
+  Wii (duda: si agitar llama a esa función para piezas sin variante; debug=1 → rueda_pagina.log). mini.dll: champiñón
+  marcado = Mario mini (sin F7, sin mini=1). hielo.dll: flor marcada = Mario de hielo (solo registro de momento).
+  Falta mark_off/mark_layout (se registran al coger el objeto: "course object candidate"). Desplegado 25-12 17:04
+  (+ mini_debug=1 en smm2mods.ini). Falta: aspecto Wii del objeto marcado, texturas de hielo, bolas, congelar.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora
   desde mod_on_call), VirtualQuery en ps_to y que recheck_memory no reescriba la música. dv_flat ya no vacía el
   archivo si mat_mode falla (devuelve el original).
