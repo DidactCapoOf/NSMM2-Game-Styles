@@ -150,6 +150,10 @@ Comprobado en el juego:
    mismas) y poco nítido. Terreno v3 (notas/terreno.md v3): el corte era el césped del suelo al pie de pilares/bloques
    (matas de esquina interior del Wii) → inner_grass en auto_wii.py; máscara de enfoque tras hq3x (Real-ESRGAN
    descartado: contornos oscuros). 20 WW_Field subidos 24-12 19:30; se activa NSMBU → Wii. Falta verlo.
+   Terreno v4 (notas/terreno.md v4, tools/terreno_cmp.py): el v3 metía césped de picos con extremo redondo bajo el
+   lado de los pilares (corte); vuelve la esquina interior del Wii (INNER_WII_SINGLE); ground_scene.py tenía las
+   esquinas interiores al revés. Coincide con el Wii en 8 temas. Subido 25-12 11:30 (20 WW_Field). Sin arreglo:
+   bajo el centro de un pilar de ≥3 de ancho siempre sale tierra (igual en NSMBU).
 6. [~] Bolas de hielo; no resbalar en el hielo; Flor de hielo y Minichampiñón como objetos nuevos.
    - Flor de hielo (notas/hielo.md): SMM2 no tiene nada para congelar (solo bloque de hielo y monedas congeladas).
      Clases: ItemFireFlower main+0x29290f0, BulletPlayerFire 0x2863b98, BulletPlayerSuperBall 0x2864870 (base de la

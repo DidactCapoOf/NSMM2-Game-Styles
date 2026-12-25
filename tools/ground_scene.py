@@ -21,6 +21,9 @@ SCENE = [
 ]
 
 
+BOTH, FILL = (13, 11), (12, 4)  # (grass on both sides: under a 1-wide pillar; plain fill)
+
+
 def pick(cells, f, inner=None):
     best = None
     for r, c, ff, w, inn in cells:
@@ -45,10 +48,18 @@ def render(atlas, cells, bg=(110, 170, 230, 255)):
             f = {'T': not g(y - 1, x), 'B': not g(y + 1, x) and y + 1 < H, 'L': not g(y, x - 1) and x > 0,
                  'R': not g(y, x + 1) and x + 1 < W}
             inner = None
+            rc = None
             if not any(f.values()):
-                if not g(y - 1, x - 1): inner = 'il'
-                elif not g(y - 1, x + 1): inner = 'ir'
-            rc = pick(cells, f, inner)
+                # (v4 fix: the atlas labels an inner cell by where NSMBU's leaves are: 'ir' = leaves on the left =
+                # the cell under a pillar's LEFT column (open up-left). This picker had it the other way round.)
+                ul, ur = not g(y - 1, x - 1), not g(y - 1, x + 1)
+                if ul and ur:
+                    rc = BOTH
+                elif ul: inner = 'ir'
+                elif ur: inner = 'il'
+                else:
+                    rc = FILL
+            rc = rc or pick(cells, f, inner)
             if rc:
                 r, c = rc
                 out.alpha_composite(atlas.crop((c * 64, r * 64, c * 64 + 64, r * 64 + 64)), (x * 64, y * 64))
@@ -81,6 +92,8 @@ def render_wii(roles, bg=(110, 170, 230, 255), px=24):
         for x in range(W):
             if SCENE[y][x] != '#':
                 continue
-            lst = roles[role_of(g, y, x)]
+            ro = role_of(g, y, x)
+            ro = {'il': 'ir', 'ir': 'il'}.get(ro, ro)  # (v4: the Wii's object 9 ('il') has its tuft on the right: it is
+            lst = roles[ro]                            # the cell with the grass side on the right, open up-right)
             out.alpha_composite(lst[(x + y) % len(lst)].convert('RGBA'), (x * px, y * px))
     return out

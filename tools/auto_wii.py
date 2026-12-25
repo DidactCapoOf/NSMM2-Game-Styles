@@ -322,6 +322,14 @@ SHARPEN = (1.2, 90, 2)  # (radius, percent, threshold) or None
 # foot. Now those cells take the top tile's own grass, continuous with their neighbours, and end (where the grass
 # runs under a wider block) with the round end of the Wii's corner tile, as a platform's end does.
 INNER_T_GRASS = True
+# ---- (v4, 2026-12-24 noche) Diego 19:30 with v3: "siento que están mal las texturas de los suelos". Compared with
+# the Wii's own tiles in the same scene (t4/cmp.py): the v3 cell under one side of a pillar (top grass + the corner's
+# round end) cut the grass with a straight vertical line in the middle of the cell, and under a wide pillar it read as
+# grass running behind the pillar with a bare patch in the middle (that middle cell is plain fill, the same as any
+# cell deep in the ground: SMM2 can't tell them apart). The Wii itself puts its inner-corner tile there (fill dirt and
+# a round tuft touching the grass side), as does NSMBU (leaves tucked on the open side): back to the Wii's own tile.
+# Under a one-block-wide pillar (grass on both sides) the v3 cell stays: the top tile's grass across, seamless.
+INNER_WII_SINGLE = True
 
 
 def inner_grass(c24, roles, want):
@@ -390,10 +398,10 @@ def convert_theme(theme, plan):
                     want = [inner]
                 elif not inner and gl > .1 and gr > .1:
                     want = ['ir', 'il']
-                if v3 and inner and not any(f.values()):  # (a closed inner cell: fill + the top's grass)
+                if v3 and inner and not any(f.values()) and not INNER_WII_SINGLE:  # (a closed inner cell: fill + the top's grass)
                     c24 = cell24(roles, f, c + r)
                     want = [inner]
-                if want and v3:
+                if want and v3 and (len(want) == 2 or not INNER_WII_SINGLE):
                     c24 = inner_grass(c24, roles, want)
                     gfill = inner_grass(cell24(roles, dict(T=False, B=False, L=False, R=False), c + r), roles,
                                         ['ir', 'il'])
