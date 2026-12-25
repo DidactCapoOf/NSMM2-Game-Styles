@@ -76,7 +76,9 @@ Comprobado en el juego:
   bosque/castillo/casa (tools/auto_ds2.py), Goomba y Piraña DS en mods\nsmb_ds\fuentes\modelos_ds.bin, estilos.c =
   estilos_ds2.c (carga modelos_ds.bin solo con el DS). Diego eligió: Broozer→Rocky Wrench, Cheep Chomp→Blooper bebé,
   Crowber→Rocky Wrench volando, Bramball→Stretch (agente enemigos3 → v9 sobre v8). Mecánicas 2.ª tanda (subir/
-  mecanicas2/, también sobre v8: COMBINAR con enemigos3 antes de subir).
+  mecanicas2/, también sobre v8: COMBINAR con enemigos3 antes de subir). enemigos3 HECHO (pack v9 sobre v8, md5
+  3eeba9e1cf71; poo = Broozer / poo con alas = Crowber, netchi = Bramball, gessomini = Cheep Chomp fijo). Pedido a
+  mecánicas2 que construya v10 sobre v9; subir v10 (incluye v9) cuando llegue.
 - Mario del Wii (notas/mario_wii.md): el Mario NSMBU de SMM2 YA es el del Wii (mallas, UV y texturas iguales) salvo la
   gorra (MH_model/SMH_model polygon3) → modelos.bin v6 con la gorra del Wii, completo (no el paso: el juego estaba
   cerrado) subido 25-12 17:05 + WU_Model_wii.pack v6. tools/mario_wii_*.py. Hélice: SMM2 tiene modelos e

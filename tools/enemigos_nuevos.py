@@ -24,6 +24,18 @@ HOSTS = {
     # version ('fly' frames) -> Para-Beetle (flying Buzzy you can ride), from another Wii archive.
     'WU_Enemy_togemetB': ('penguin2', -35, {'walk': E('penguin+glasses', 'attack_slow'),
                                              'fly': E('met_pata:met_pata', 'wait')}),
+    # (tercera vuelta, 25-12: Diego eligió) Rocky Wrench (pops out of a manhole and throws wrenches; not in NSMB Wii)
+    # -> Broozer (its body groups); its winged version ('fly' frames) -> Crowber, from the crow archive. The wrench
+    # (spanner) stays NSMBU's: the host still throws it. (Broozer's 'wait' turns its back: its walk is used instead)
+    'WU_Enemy_poo': ('crasher', -35, {'poo_half': E('crasher', 'walk'), 'throw_2': E('crasher', 'walk'),
+                                       'throw_4_left_hand': E('crasher', 'run'), 'throw_held': E('crasher', 'walk'),
+                                       'dead': E('crasher', 'dead'), 'fly': E('crow:crow', 'fly')}),
+    # Stretch (walks along the top of a ground block, comes out/in; not in NSMB Wii) -> Bramball (walks over things)
+    'WU_Enemy_netchi': ('ibaramushi', -20, {'walk': E('ibaramushi', 'walk_st_AR_m', 18),
+                                            'in': E('ibaramushi', 'wait_A_LmRm'), 'out': E('ibaramushi', 'wait_A_LmRm'),
+                                            'netch_shay': E('ibaramushi', 'wait_B_LmRm')}),
+    # baby Blooper (chases swimming; NSMBU only) -> Cheep Chomp (chases swimming). One frame in NSMBU.
+    'WU_Enemy_gessomini': ('bakubaku', -60, {'gesso_mini': E('bakubaku', 'swim')}),
 }
 EW.ENEMIES.update(HOSTS)
 
