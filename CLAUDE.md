@@ -119,6 +119,12 @@ Comprobado en el juego:
   mira editor+0x16c4 != 3), estilos.dll subido 25-12 21:56 sin probar.
   Las 3 muertes piden 113/114 desde la máquina genérica PlayerDown (main+0x12dca54/0x12dcd20): NO usar mec_arena_lr
   con esas direcciones (Mario sería inmortal ante todo).
+- **mecanicas.dll v3 subida 25-12 con el juego cerrado, sin probar** (notas/mecanicas.md, tercera tanda): arena que
+  hunde despacio (gancho main+0x15be1f0, quita el bit 2 = veneno de player+0x230c; al cubrirse muere; todo el veneno
+  con el Wii, mec_arena_tema=N lo limita), géiser que sube y baja (MapObjTornado main+0x13ed4a0, altura +0x166c),
+  zonas ocultas sobre el Bloque P punteado (main+0xda4200). mec_arena / mec_geiser / mec_oculto = 0 las apagan;
+  mec_debug=1 → mecanicas.log. Probar: bosque de noche, castillo (la lava debe matar), Remolino, pared de Bloques P.
+  Champiñones que bailan: sin anfitrión. mec_arena_lr ya no se usa.
 - 25-12 21:56 agentes en marcha: estilos4 (sin borrar el nivel, resaltado del menú), mecanicas3, objetos3 (hielo y
   mini), enemigos4 (comportamiento), ds3. Entregan entradas sueltas sobre el pack v10; yo combino la v11.
 
