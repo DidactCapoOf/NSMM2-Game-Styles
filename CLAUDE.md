@@ -56,8 +56,11 @@ Comprobado en el juego:
     Diego 19:30: pegado a la pared → caída sin fin. v8 (desplegada 19:37, sin probar): la comprobación de pared
     main+0x15e6ce0 pedía 53 vía main+0x15e3fb0 (reinicia parte de Mario) y al descartarlo quedaba a medias; gancho en
     main+0x15c3940 (¿puede agarrarse?) → 0 con el traje; 51-53 ya no se descartan (aterrizaje o caída real); al
-    acabar el deslizamiento se pone de pie. Opciones: penguin_no_wallcling, penguin_stand_after. PENDIENTE: salto de
-    pared del Wii (todas las formas lo tienen en el Wii; ahora el pingüino no se agarra).
+    acabar el deslizamiento se pone de pie. Opciones: penguin_no_wallcling, penguin_stand_after.
+    v9 (desplegada 25-12 11:27, sin probar): con el traje, la comprobación de pared (LR main+0x15e6e3c) recibe "sí" y
+    el 53 se cambia por 23 WallSlide → deslizar por la pared y salto de pared (24) como Mario normal. Estados: 23
+    WallSlide, 24 WallJump, 53 FlyingWallStick, 113 DownPose (tabla main+0x15e1358). penguin_wallslide=0 = v8.
+    Posible: la animación sea la de la bellota agarrada (M_wsld_L/R).
   - estilos.dll solo lee modelos.bin al cargarse (no al reiniciar el juego): tras cambiar modelos.bin, volver a subir
     estilos.dll.
 - Revisión del 24-12 (notas/revision.md): arreglados el hilo diag_music, los reintentos con Sleep en bg_main (ahora

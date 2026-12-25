@@ -98,6 +98,7 @@ enum {
 #define CC_REGISTER 0x7000e288d0ull
 #define FLAT_SCALE 0.7f          // penguin_slide_hitbox=2: the crouch box's height x this, its bottom kept
 #define ST_LANDING 4
+#define ST_WALL_SLIDE 23  // (cState_WallSlide; 24 cState_WallJump; names from main+0x15e1358)
 #define ST_CROUCH_JUMP_END 8
 #define SWIM_MAX 2.2f      // fast swimming: horizontal cap
 #define SWIM_GAIN 1.06f    // ... reached by this factor per frame while moving
@@ -130,6 +131,8 @@ static int pg_slide_ceiling = 0;
 static int pg_unstick = 1;       // (v6) Fall on the ground for 20 frames: the ground bit cleared once (the landing again)
 static int pg_no_wallcling = 1;  // (v8) no acorn wall cling (state 53) for the Penguin Suit: no endless fall at walls
 static int pg_stand_after = 1;   // (v8) the belly slide's end (wall or slowed down): Mario stands up, as in the Wii
+static int pg_wallslide = 1;     // (v9) wall slide and wall jump of the plain player (23/24), as in the Wii, instead of
+                                 // the acorn's wall cling (53); 0 = v8 (no wall at all)
 static int pg_no_glide = 1;      // (v5) the acorn's glide check is not run for the Penguin Suit (the endless fall)
 static int pg_slide_air_pose = 1; // (v7) jump/fall out of the belly slide: the slide's pose ("slip" = M_slip) kept
 static int pg_slide_jump = 1;    // (v5) a jump out of the belly slide stays low (the game's crouch jump), speed kept
@@ -145,7 +148,7 @@ static void pg_load(void) {
     pg_loaded = 1;
     pg_ini_mtime = pg_mtime();
     pg_on = 0, pg_debug = 0, pg_slide = 1, pg_swim = 1, pg_slide_pose = 1, pg_still_item = 1, pg_slide_hitbox = 1;
-    pg_no_glide = 1, pg_slide_jump = 1, pg_item_spin = 0, pg_no_wallcling = 1, pg_stand_after = 1;
+    pg_no_glide = 1, pg_slide_jump = 1, pg_item_spin = 0, pg_no_wallcling = 1, pg_stand_after = 1, pg_wallslide = 1;
     const char *ini = pg_ini();
     FILE *f = fopen(ini, "r");
     if (f) {
@@ -162,6 +165,7 @@ static void pg_load(void) {
             else if (!strncmp(line, "penguin_no_glide=", 17)) pg_no_glide = atoi(line + 17) != 0;
             else if (!strncmp(line, "penguin_no_wallcling=", 21)) pg_no_wallcling = atoi(line + 21) != 0;
             else if (!strncmp(line, "penguin_stand_after=", 20)) pg_stand_after = atoi(line + 20) != 0;
+            else if (!strncmp(line, "penguin_wallslide=", 18)) pg_wallslide = atoi(line + 18) != 0;
             else if (!strncmp(line, "penguin_unstick=", 16)) pg_unstick = atoi(line + 16) != 0;
             else if (!strncmp(line, "penguin_slide_jump=", 19)) pg_slide_jump = atoi(line + 19) != 0;
             else if (!strncmp(line, "penguin_slide_air_pose=", 23)) pg_slide_air_pose = atoi(line + 23) != 0;
@@ -172,9 +176,9 @@ static void pg_load(void) {
     if (getenv("RECOMP_MOD_PENGUIN")) pg_on = atoi(getenv("RECOMP_MOD_PENGUIN")) != 0;
     if (pg_debug && !pg_log) pg_log = fopen("penguin_debug.log", "w");
     if (pg_log) {
-        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d air_pose=%d no_wallcling=%d stand_after=%d (v8)\n",
+        fprintf(pg_log, "[penguin] on=%d slide=%d swim=%d slide_hitbox=%d no_glide=%d slide_jump=%d item_spin=%d unstick=%d air_pose=%d no_wallcling=%d stand_after=%d wallslide=%d (v9)\n",
                 pg_on, pg_slide, pg_swim, pg_slide_hitbox, pg_no_glide, pg_slide_jump, pg_item_spin, pg_unstick, pg_slide_air_pose,
-                pg_no_wallcling, pg_stand_after);
+                pg_no_wallcling, pg_stand_after, pg_wallslide);
         fflush(pg_log);
     }
 }
@@ -648,12 +652,28 @@ static int glide_check(uint64_t *x) {
     x[0] = 0;
     return 1;
 }
+// (v9, 2026-12-24) the player's wall check main+0x15e6ce0: after its common tests (a wall on that side, falling,
+// vy < 0...) it asks, for every form but 13, for cState_WallSlide (23) at once (main+0x15e6e80: mov w1,#0x17); only
+// the acorn (form 13, at main+0x15e6e18) goes through main+0x15c3940 (its own extra tests) to cState_FlyingWallStick
+// (53, main+0x15e6e40). Both go through the same wrapper main+0x15e3fb0 (it only looks at the state for 5), so for
+// the Penguin Suit the acorn's extra tests are answered "yes" when called from there (LR main+0x15e6e3c) and the 53
+// that follows becomes 23 in pg_change_state: exactly the plain player's path, with its wall jump (24) from there,
+// as every form has in NSMB Wii. The other caller (main+0x15c3cc0, whose acorn branch itself asks for 23) runs as is.
+#define WALLCHECK_LR 0x70015e6e3cull
 static int wallcling_check(uint64_t *x) {
-    if (!pg_no_wallcling) return 0;
+    if (!pg_no_wallcling && !pg_wallslide) return 0;
     uint64_t player = x[0];
     PgPlayer *p = NULL;
     for (int i = 0; i < 4; i++) if (pg_p[i].player && pg_p[i].player == player) p = &pg_p[i];
     if (!p || !p->penguin) return 0;
+    if (pg_wallslide) {
+        if (x[30] != WALLCHECK_LR) return 0;  // (the other caller: the game's own acorn code, untouched)
+        static unsigned nw;
+        if (nw++ < 20) PGLOG("[penguin] wall check: the plain wall slide (state %u, vx %.3f, vy %.3f)\n",
+                             LD32(player + PG_STATE), pg_getf(player + PG_VX), pg_getf(player + PG_VY));
+        x[0] = 1;
+        return 1;
+    }
     static unsigned n;
     if (n++ < 10) PGLOG("[penguin] the acorn's wall cling skipped (state %u, vx %.3f, wall bits %02x): no state 53\n",
                         LD32(player + PG_STATE), pg_getf(player + PG_VX), LD8(player + 0x230a));
@@ -826,6 +846,17 @@ static int pg_change_state(uint64_t *x) {
                 static unsigned n;
                 if (n++ < 20) PGLOG("[penguin] the slide's end dropped: still sliding\n");
                 return 1;
+            }
+    // (v9) the acorn's wall cling asked through the wall check becomes the plain player's wall slide (see wallcling_check)
+    if (pg_wallslide && to == 53)
+        for (int i = 0; i < 4; i++)
+            if (pg_p[i].player == player && pg_p[i].penguin) {
+                static unsigned n;
+                if (n++ < 40) PGLOG("[penguin] the acorn's wall cling (53) -> wall slide (23) (state %u, vy %.3f)\n",
+                                    LD32(player + PG_STATE), pg_getf(player + PG_VY));
+                pg_p[i].slide_jump = pg_p[i].slide_fall = 0;
+                x[1] = ST_WALL_SLIDE;
+                return 0;
             }
     if (to < 51 || to > 53) return 0;
     for (int i = 0; i < 4; i++)
