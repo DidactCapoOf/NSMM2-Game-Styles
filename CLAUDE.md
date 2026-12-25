@@ -75,7 +75,10 @@ Comprobado en el juego:
   archivo si mat_mode falla (devuelve el original).
 - Música Wii escrita (banco + streams). Verificada sin el juego (notas/musica.md): pistas, tempo y bucles bien; fallos:
   ~14 dB más fuerte que NSMBU (22 de noche) y chasquido en bucles impares → musica2 en subir/musica2/ (45 .bwav, .bars,
-  banco_musica.bin). SUBIR CON EL JUEGO CERRADO. Muestras mp3 en outputs/musica_muestras/.
+  banco_musica.bin). SUBIR CON EL JUEGO CERRADO. Muestras mp3 en outputs/musica_muestras/. **musica2 subida 25-12
+  16:52 con el juego cerrado.**
+- Sesión de Diego 25-12 11:37-11:42 (registro): 60 fps estables tras quitar VirtualQuery; salto de pared del pingüino
+  funciona ("wall check: the plain wall slide", 53 → 23).
 
 
 ## Equipo de agentes (pedido de Diego 24-12 16:03)
@@ -102,6 +105,12 @@ Comprobado en el juego:
   (notas/enemigos_nuevos.md). Reanudados tras el límite: terreno v4, fondos4, DS etapa 1 (Diego ya pulsó el botón
   DS: "not ready"), pingüino v9, música. Cambio de estilo ahora: ~1 s en el hilo del juego (modelos 875 ms) +
   1,6 s de música en el otro hilo.
+
+- 25-12 16:52 (Diego "Sigue"): agentes nuevos: revisor 3 (notas/revision3.md, visto bueno para mecánicas), Mario
+  del Wii en todas las formas (notas/mario_wii.md, modelos v6 en subir/mario_wii/), Flor de hielo + Mini etapa 2
+  (marca al colocar desde la página 2, subir/objetos2/), NSMB DS etapa 2 (bosque/castillo/casa, Mario y enemigos DS,
+  subir/ds2/), enemigos Wii 2.ª vuelta (erizo negro, huevo de Spiny, Fuzzy/Amp, subir/enemigos2/). OJO: mario_wii y
+  enemigos2 parten los dos del pack v5: combinarlos antes de subir.
 
 ## Tareas (en orden; marca [x] al terminar)
 
